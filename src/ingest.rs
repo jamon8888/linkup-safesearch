@@ -18,13 +18,14 @@ use crate::vault::{DOC_CATEGORY, TOKEN_RE, Vault, parse_token};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
-use std::time::Instant;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 use xberg::keywords::{KeywordAlgorithm, KeywordConfig, NgramRange};
 use xberg::text::redaction::redact_capturing_rehydration_map;
 use xberg::{
-    ChunkingConfig, ExtractInput, ExtractionConfig, LanguageDetectionConfig, SummarizationConfig, extract,
+    ChunkingConfig, ExtractInput, ExtractionConfig, LanguageDetectionConfig, SummarizationConfig,
+    extract,
 };
 
 pub struct IngestOptions {
@@ -151,18 +152,33 @@ pub fn collect_files(inputs: &[PathBuf], out_dir: &Path) -> Result<Vec<(PathBuf,
     for input in inputs {
         if input.is_dir() {
             let base = input.parent().map(Path::to_path_buf).unwrap_or_default();
-            for entry in walkdir::WalkDir::new(input).follow_links(false).sort_by_file_name() {
+            for entry in walkdir::WalkDir::new(input)
+                .follow_links(false)
+                .sort_by_file_name()
+            {
                 let entry = entry?;
                 let path = entry.path();
-                let hidden = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'));
-                let inside_out = out_abs.as_ref().is_some_and(|o| std::fs::canonicalize(path).is_ok_and(|p| p.starts_with(o)));
+                let hidden = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.'));
+                let inside_out = out_abs
+                    .as_ref()
+                    .is_some_and(|o| std::fs::canonicalize(path).is_ok_and(|p| p.starts_with(o)));
                 if entry.file_type().is_file() && !hidden && !inside_out {
-                    let display = path.strip_prefix(&base).unwrap_or(path).to_string_lossy().replace('\\', "/");
+                    let display = path
+                        .strip_prefix(&base)
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
                     files.push((path.to_path_buf(), display));
                 }
             }
         } else if input.is_file() {
-            let display = input.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| input.display().to_string());
+            let display = input
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| input.display().to_string());
             files.push((input.clone(), display));
         } else {
             bail!("input {} does not exist", input.display());
@@ -195,7 +211,11 @@ fn raw_config(ocr_languages: &[String]) -> ExtractionConfig {
     let ocr = Some(xberg::OcrConfig {
         enabled: true,
         backend: "tesseract".to_string(),
-        language: if ocr_languages.is_empty() { vec!["eng".to_string()] } else { ocr_languages.to_vec() },
+        language: if ocr_languages.is_empty() {
+            vec!["eng".to_string()]
+        } else {
+            ocr_languages.to_vec()
+        },
         ..Default::default()
     });
     #[cfg(not(feature = "ocr"))]
@@ -208,7 +228,10 @@ fn raw_config(ocr_languages: &[String]) -> ExtractionConfig {
         // The cache would persist raw (un-redacted) extraction results on disk.
         use_cache: false,
         enable_quality_processing: true,
-        language_detection: Some(LanguageDetectionConfig { enabled: true, ..Default::default() }),
+        language_detection: Some(LanguageDetectionConfig {
+            enabled: true,
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -216,7 +239,9 @@ fn raw_config(ocr_languages: &[String]) -> ExtractionConfig {
 fn analysis_config(language: Option<String>, chunk_chars: usize) -> ExtractionConfig {
     #[cfg(feature = "embeddings")]
     let embedding = Some(xberg::EmbeddingConfig {
-        model: xberg::EmbeddingModelType::Preset { name: "balanced".to_string() },
+        model: xberg::EmbeddingModelType::Preset {
+            name: "balanced".to_string(),
+        },
         normalize: true,
         ..Default::default()
     });
@@ -225,7 +250,10 @@ fn analysis_config(language: Option<String>, chunk_chars: usize) -> ExtractionCo
 
     ExtractionConfig {
         use_cache: false,
-        language_detection: Some(LanguageDetectionConfig { enabled: true, ..Default::default() }),
+        language_detection: Some(LanguageDetectionConfig {
+            enabled: true,
+            ..Default::default()
+        }),
         keywords: Some(KeywordConfig {
             algorithm: KeywordAlgorithm::Yake,
             max_keywords: 10,
@@ -253,7 +281,10 @@ fn analysis_config(language: Option<String>, chunk_chars: usize) -> ExtractionCo
 pub fn enabled_layers(l: &legal::Layers, ml_loaded: bool) -> String {
     let mut v = Vec::new();
     if !l.xberg_regex.is_empty() {
-        v.push(format!("xberg-regex[{}]", l.xberg_regex.iter().cloned().collect::<Vec<_>>().join(",")));
+        v.push(format!(
+            "xberg-regex[{}]",
+            l.xberg_regex.iter().cloned().collect::<Vec<_>>().join(",")
+        ));
     }
     if l.french {
         v.push("french-pattern".into());
@@ -264,7 +295,11 @@ pub fn enabled_layers(l: &legal::Layers, ml_loaded: bool) -> String {
     if l.ml && ml_loaded {
         v.push("ml".into());
     }
-    if v.is_empty() { "none".into() } else { v.join(" + ") }
+    if v.is_empty() {
+        "none".into()
+    } else {
+        v.join(" + ")
+    }
 }
 
 /// Count pseudonym tokens per category in already-sanitized text.
@@ -286,11 +321,19 @@ pub fn drop_token_noise(keywords: Vec<String>, pii: &BTreeMap<String, usize>) ->
     let noise: std::collections::HashSet<String> = pii
         .keys()
         .chain(std::iter::once(&DOC_CATEGORY.to_string()))
-        .flat_map(|category| category.split('_').map(str::to_lowercase).collect::<Vec<_>>())
+        .flat_map(|category| {
+            category
+                .split('_')
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+        })
         .collect();
     keywords
         .into_iter()
-        .filter(|k| !k.split_whitespace().all(|w| noise.contains(&w.to_lowercase())))
+        .filter(|k| {
+            !k.split_whitespace()
+                .all(|w| noise.contains(&w.to_lowercase()))
+        })
         .collect()
 }
 
@@ -303,20 +346,33 @@ fn layers_for(
     french: &[regex::Regex],
     ml: &BTreeMap<String, Option<f32>>,
 ) -> (Vec<&'static str>, Option<f32>) {
-    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let norm = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
     let value = norm(original);
     let mut layers = Vec::new();
     if opts.layers.parties && opts.terms.iter().any(|t| norm(&t.value) == value) {
         layers.push("known-party");
     }
-    if opts.layers.french && french.iter().any(|re| re.find(original).is_some_and(|m| m.as_str() == original)) {
+    if opts.layers.french
+        && french
+            .iter()
+            .any(|re| re.find(original).is_some_and(|m| m.as_str() == original))
+    {
         layers.push("french-pattern");
     }
     let score = ml.get(&value).copied();
     if opts.layers.ml && ml.contains_key(&value) {
         layers.push("ml");
     }
-    let builtin = opts.layers.xberg_regex.iter().any(|l| legal::xberg_token_label(l) == category);
+    let builtin = opts
+        .layers
+        .xberg_regex
+        .iter()
+        .any(|l| legal::xberg_token_label(l) == category);
     if builtin {
         layers.push("xberg-regex");
     }
@@ -341,15 +397,27 @@ async fn process(
 
     // 1. extract
     let t = Instant::now();
-    let extraction = extract(ExtractInput::from_uri(path.to_string_lossy().to_string()), &raw_config(&opts.ocr_languages)).await;
+    let extraction = extract(
+        ExtractInput::from_uri(path.to_string_lossy().to_string()),
+        &raw_config(&opts.ocr_languages),
+    )
+    .await;
     let mut doc = match extraction {
-        Ok(out) if !out.results.is_empty() => out.results.into_iter().next().expect("checked non-empty"),
+        Ok(out) if !out.results.is_empty() => {
+            out.results.into_iter().next().expect("checked non-empty")
+        }
         Ok(out) => {
-            let reason = out.errors.first().map(|e| format!("{} (code {})", e.error_type, e.code)).unwrap_or_else(|| "no result".into());
+            let reason = out
+                .errors
+                .first()
+                .map(|e| format!("{} (code {})", e.error_type, e.code))
+                .unwrap_or_else(|| "no result".into());
             bail!("extraction failed: {reason}");
         }
         Err(e) => {
-            let msg = e.to_string().replace(&path.to_string_lossy().to_string(), "<source>");
+            let msg = e
+                .to_string()
+                .replace(&path.to_string_lossy().to_string(), "<source>");
             let hint = if msg.contains("Unsupported format: image/") && !cfg!(feature = "ocr") {
                 " (images need OCR: rebuild with --features ocr)"
             } else {
@@ -361,9 +429,15 @@ async fn process(
     let mime_type = doc.mime_type.to_string();
     let (pages, tables, quality_score) = (doc.counts.pages, doc.counts.tables, doc.quality_score);
     let detected = doc.detected_languages.clone().unwrap_or_default();
-    let warnings: Vec<String> =
-        doc.processing_warnings.iter().map(|w| format!("{}: {}", w.source, w.message)).collect();
-    let method = doc.extraction_method.map(|m| m.as_str().to_string()).unwrap_or_else(|| "unknown".into());
+    let warnings: Vec<String> = doc
+        .processing_warnings
+        .iter()
+        .map(|w| format!("{}: {}", w.source, w.message))
+        .collect();
+    let method = doc
+        .extraction_method
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|| "unknown".into());
     let extraction_info = ExtractionInfo {
         method: method.clone(),
         mime_type: mime_type.clone(),
@@ -385,17 +459,33 @@ async fn process(
     });
 
     // 2a. ML detection (raw text stays in memory; only text-only findings reach xberg)
-    let mut redaction = legal::redaction_config(opts.ner_model.as_deref(), opts.min_score, &opts.terms, &opts.layers);
+    let mut redaction = legal::redaction_config(
+        opts.ner_model.as_deref(),
+        opts.min_score,
+        &opts.terms,
+        &opts.layers,
+    );
     let mut ml_scores: BTreeMap<String, Option<f32>> = BTreeMap::new();
     let mut detector_report = None;
     if opts.layers.ml
         && let Some(detector) = &opts.detector
     {
         let t = Instant::now();
-        let Detection { findings, observed, stats, windows } = detector.detect(&doc.content, opts.min_score, &opts.layers.labels).await?;
+        let Detection {
+            findings,
+            observed,
+            stats,
+            windows,
+        } = detector
+            .detect(&doc.content, opts.min_score, &opts.layers.labels)
+            .await?;
         for f in &findings {
             if let Some(text) = &f.text {
-                let key = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+                let key = text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase();
                 let entry = ml_scores.entry(key).or_insert(f.score);
                 *entry = match (*entry, f.score) {
                     (Some(a), Some(b)) => Some(a.max(b)),
@@ -415,7 +505,12 @@ async fn process(
             ),
         });
         redaction.findings = findings;
-        detector_report = Some(DetectorReport { name: detector.name().to_string(), windows, stats, observed });
+        detector_report = Some(DetectorReport {
+            name: detector.name().to_string(),
+            windows,
+            stats,
+            observed,
+        });
     }
 
     // 2b. redact (capturing the map), 3. adopt into the dossier vault
@@ -435,14 +530,23 @@ async fn process(
     let mut seen: HashSet<String> = HashSet::new();
     for m in TOKEN_RE.find_iter(&sanitized) {
         let token = m.as_str().to_string();
-        let Some((category, _)) = parse_token(&token) else { continue };
+        let Some((category, _)) = parse_token(&token) else {
+            continue;
+        };
         if category == DOC_CATEGORY || !seen.insert(token.clone()) {
             continue;
         }
         let original = vault.find_original(&token).unwrap_or_default();
         let (layers, max_score) = layers_for(&category, &original, opts, &french, &ml_scores);
         let occurrences = sanitized.matches(&token).count();
-        entities.push(EntityInfo { token, category, layers, occurrences, max_score, original });
+        entities.push(EntityInfo {
+            token,
+            category,
+            layers,
+            occurrences,
+            max_score,
+            original,
+        });
     }
     let mut layer_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     for e in &entities {
@@ -466,22 +570,42 @@ async fn process(
 
     // 4. analyze the pseudonymized text only
     let t = Instant::now();
-    let analysis_input = ExtractInput::from_bytes(sanitized.clone().into_bytes(), "text/markdown", Some(format!("{id}.md")));
-    let analysis = extract(analysis_input, &analysis_config(keyword_language(&detected), opts.chunk_chars))
-        .await
-        .map_err(|e| anyhow::anyhow!("analysis failed: {e}"))?;
-    let adoc = analysis.results.into_iter().next().context("analysis returned no document")?;
+    let analysis_input = ExtractInput::from_bytes(
+        sanitized.clone().into_bytes(),
+        "text/markdown",
+        Some(format!("{id}.md")),
+    );
+    let analysis = extract(
+        analysis_input,
+        &analysis_config(keyword_language(&detected), opts.chunk_chars),
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("analysis failed: {e}"))?;
+    let adoc = analysis
+        .results
+        .into_iter()
+        .next()
+        .context("analysis returned no document")?;
     let chunks = adoc.chunks.as_deref().unwrap_or(&[]);
 
     let pii = counts;
     let keywords = drop_token_noise(
-        adoc.extracted_keywords.as_deref().unwrap_or(&[]).iter().map(|k| k.text.clone()).collect(),
+        adoc.extracted_keywords
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|k| k.text.clone())
+            .collect(),
         &pii,
     );
     trace.push(Step {
         name: "analyze",
         ms: t.elapsed().as_millis(),
-        detail: format!("language, {} keyword(s), summary, {} chunk(s) — on pseudonymized text only", keywords.len(), chunks.len()),
+        detail: format!(
+            "language, {} keyword(s), summary, {} chunk(s) — on pseudonymized text only",
+            keywords.len(),
+            chunks.len()
+        ),
     });
     let report = DocReport {
         id: id.to_string(),
@@ -494,7 +618,9 @@ async fn process(
         summary: adoc.summary.as_ref().map(|s| s.text.clone()),
         pii,
         chunks: chunks.len(),
-        embedding_dim: chunks.iter().find_map(|c| c.embedding.as_ref().map(Vec::len)),
+        embedding_dim: chunks
+            .iter()
+            .find_map(|c| c.embedding.as_ref().map(Vec::len)),
         citations: cite::extract(&sanitized),
         warnings: extraction_info.warnings.len(),
         extraction: Some(extraction_info),
@@ -533,11 +659,18 @@ pub async fn run(opts: &IngestOptions) -> Result<Manifest> {
             }
             Err(e) => {
                 vault.save(&opts.vault_path, &opts.passphrase)?;
-                manifest.failures.push(Failure { id, error: format!("{e:#}"), source: display.clone() });
+                manifest.failures.push(Failure {
+                    id,
+                    error: format!("{e:#}"),
+                    source: display.clone(),
+                });
             }
         }
     }
-    std::fs::write(opts.out_dir.join("manifest.json"), serde_json::to_string_pretty(&manifest)?)?;
+    std::fs::write(
+        opts.out_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest)?,
+    )?;
     Ok(manifest)
 }
 
@@ -547,7 +680,8 @@ mod tests {
 
     #[test]
     fn counts_tokens_by_category_and_skips_doc_ids() {
-        let counts = pii_counts("[PERSON_1] écrit à [EMAIL_1]; [PERSON_1] et [PERSON_2] ([DOC_3]).");
+        let counts =
+            pii_counts("[PERSON_1] écrit à [EMAIL_1]; [PERSON_1] et [PERSON_2] ([DOC_3]).");
         assert_eq!(counts.get("PERSON"), Some(&3));
         assert_eq!(counts.get("EMAIL"), Some(&1));
         assert!(!counts.contains_key("DOC"));
@@ -559,10 +693,22 @@ mod tests {
         pii.insert("PERSON".to_string(), 2);
         pii.insert("PHONE_FR".to_string(), 1);
         let kept = drop_token_noise(
-            vec!["person".into(), "phone fr".into(), "doc".into(), "prestation de services".into(), "personne morale".into()],
+            vec![
+                "person".into(),
+                "phone fr".into(),
+                "doc".into(),
+                "prestation de services".into(),
+                "personne morale".into(),
+            ],
             &pii,
         );
-        assert_eq!(kept, vec!["prestation de services".to_string(), "personne morale".to_string()]);
+        assert_eq!(
+            kept,
+            vec![
+                "prestation de services".to_string(),
+                "personne morale".to_string()
+            ]
+        );
     }
 
     #[test]

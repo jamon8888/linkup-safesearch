@@ -1,27 +1,28 @@
 #!/usr/bin/env bash
-# lexshield installer: builds from source, installs one binary, opens the browser demo.
+# linkup-safesearch installer: builds from source, installs one binary, opens the real browser demo.
 #
-#   ./install.sh                       build + install to ~/.local/bin + launch the demo
-#   ./install.sh --with-gliner2        also build the GLiNER2 detector and download the model (~1.2 GB)
-#   ./install.sh --with-embeddings     also build multilingual search embeddings (multilingual-e5-base through ONNX Runtime; ~1 GB download on first use)
+#   ./install.sh                       build with real GLiNER2 + embeddings, download models, launch demo
 #   ./install.sh --with-ocr            also build OCR (needs cmake + a C++ compiler; scanned PDFs/images)
-#   ./install.sh --mock                launch the demo against an offline MOCK of the Linkup API
 #   ./install.sh --yes                 never ask (installs Rust via rustup if missing)
 #   ./install.sh --prefix DIR          install to DIR/bin (default ~/.local)
-#   ./install.sh --no-launch           build and install only
+#   ./install.sh --no-launch           build, install and prepare models only
 #   ./install.sh --dry-run             check prerequisites and print the plan, change nothing
 #
+# The demo uses the real Linkup API (LINKUP_API_KEY in the ignored .env file) and real local models.
 # Nothing is sent anywhere by the app itself. This script talks to the network only to fetch Rust
-# (if you accept), crates, and (with --with-gliner2) the model files from huggingface.co.
+# (if you accept), crates, the GLiNER2 model files and the embedding model cache.
 set -euo pipefail
 
 MIN_RUST="1.92"
 PREFIX="${HOME}/.local"
-YES=0 GLINER2=0 EMBED=0 OCR=0 LAUNCH=1 MOCK=0 DRY=0
+YES=0 GLINER2=1 EMBED=1 OCR=0 LAUNCH=1 DRY=0
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODEL_DIR="${LEXSHIELD_NER_DIR:-$HOME/.lexshield/models/gliner2-pii}"
+MODEL_DIR="${LINKUP_SAFESEARCH_NER_DIR:-$HOME/.linkup-safesearch/models/gliner2-pii}"
 MODEL_REPO="https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi/resolve/main"
 MODEL_FILES=(config.json encoder_config/config.json tokenizer.json tokenizer_config.json model.safetensors)
+EMBED_DIR="${LINKUP_SAFESEARCH_EMBED_MODEL_DIR:-$HOME/.linkup-safesearch/models/multilingual-e5-base}"
+EMBED_REPO="https://huggingface.co/intfloat/multilingual-e5-base/resolve/main"
+EMBED_FILES=(config.json tokenizer.json tokenizer_config.json special_tokens_map.json model.safetensors)
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -34,7 +35,6 @@ while [ $# -gt 0 ]; do
     --with-gliner2) GLINER2=1 ;;
     --with-embeddings) EMBED=1 ;;
     --with-ocr) OCR=1 ;;
-    --mock) MOCK=1 ;;
     --no-launch) LAUNCH=0 ;;
     --dry-run) DRY=1 ;;
     -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -49,7 +49,7 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) die "Windows: run this script inside WSL2 (Ubuntu), not in Git Bash." ;;
   *) die "unsupported OS: $(uname -s)" ;;
 esac
-[ -f "$SRC/Cargo.toml" ] || die "run install.sh from the lexshield source directory (no Cargo.toml in $SRC)"
+[ -f "$SRC/Cargo.toml" ] || die "run install.sh from the linkup-safesearch source directory (no Cargo.toml in $SRC)"
 
 # ---- prerequisites ----------------------------------------------------------
 need() { command -v "$1" >/dev/null 2>&1; }
@@ -79,11 +79,13 @@ if [ ${#FEATURES[@]} -gt 0 ]; then FEATURE_ARG=(--features "$(IFS=,; echo "${FEA
 if [ "$DRY" = 1 ]; then
   say "dry run: nothing will be changed"
   echo "  source:        $SRC"
-  echo "  binary:        $PREFIX/bin/lexshield"
+  echo "  binary:        $PREFIX/bin/linkup-safesearch"
   echo "  rust ok:       $([ $have_rust = 1 ] && echo yes || echo 'no (rustup would be offered)')"
-  echo "  features:      ${FEATURES[*]:-none (deterministic layers + known parties)}"
+  echo "  features:      ${FEATURES[*]}"
   [ "$GLINER2" = 1 ] && echo "  model files:   ${MODEL_FILES[*]} -> $MODEL_DIR"
-  echo "  launch:        $([ $LAUNCH = 1 ] && echo yes || echo no)$([ $MOCK = 1 ] && echo ' (mock Linkup)')"
+  [ "$EMBED" = 1 ] && echo "  embed files:   ${EMBED_FILES[*]} -> $EMBED_DIR"
+  echo "  linkup:        real API (LINKUP_API_KEY from the ignored .env)"
+  echo "  launch:        $([ $LAUNCH = 1 ] && echo yes || echo no)"
   exit 0
 fi
 
@@ -104,39 +106,66 @@ fi
 # ---- build ------------------------------------------------------------------
 say "building (release${FEATURES:+, features: ${FEATURES[*]}}); the first build takes several minutes"
 ( cd "$SRC" && cargo build --release --locked "${FEATURE_ARG[@]}" )
-BIN="$SRC/target/release/lexshield"
+TARGET_DIR="$( cd "$SRC" && cargo metadata --format-version 1 --no-deps 2>/dev/null | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' )"
+BIN="${TARGET_DIR:-$SRC/target}/release/linkup-safesearch"
 [ -x "$BIN" ] || die "build finished but $BIN is missing"
 
 mkdir -p "$PREFIX/bin"
-install -m 0755 "$BIN" "$PREFIX/bin/lexshield"
-say "installed $PREFIX/bin/lexshield ($("$PREFIX/bin/lexshield" --version))"
+install -m 0755 "$BIN" "$PREFIX/bin/linkup-safesearch"
+say "installed $PREFIX/bin/linkup-safesearch ($("$PREFIX/bin/linkup-safesearch" --version))"
 case ":$PATH:" in *":$PREFIX/bin:"*) ;; *) warn "$PREFIX/bin is not on your PATH; add: export PATH=\"$PREFIX/bin:\$PATH\"" ;; esac
 
 # ---- model ------------------------------------------------------------------
 if [ "$GLINER2" = 1 ]; then
-  say "downloading the GLiNER2 PII model to $MODEL_DIR (Apache-2.0, about 1.2 GB; resumable)"
+  say "checking the GLiNER2 PII model in $MODEL_DIR (Apache-2.0, about 1.2 GB)"
   mkdir -p "$MODEL_DIR/encoder_config"
-  for f in "${MODEL_FILES[@]}"; do
-    if [ -s "$MODEL_DIR/$f" ] && [ "$f" != model.safetensors ]; then continue; fi
-    curl -fL --retry 3 -C - -o "$MODEL_DIR/$f" "$MODEL_REPO/$f?download=true" \
-      || die "download of $f failed ($MODEL_REPO/$f). Re-run to resume."
-  done
-  size=$(wc -c < "$MODEL_DIR/model.safetensors" | tr -d ' ')
-  [ "$size" -gt 500000000 ] || die "model.safetensors is only $size bytes: the download is incomplete, re-run to resume"
+  size=0
+  [ -f "$MODEL_DIR/model.safetensors" ] && size=$(wc -c < "$MODEL_DIR/model.safetensors" | tr -d ' ')
+  if [ "$size" -lt 1000000000 ]; then
+    say "downloading the missing model files (resumable)"
+    for f in "${MODEL_FILES[@]}"; do
+      if [ "$f" != model.safetensors ] && [ -s "$MODEL_DIR/$f" ]; then continue; fi
+      curl -fL --retry 3 -C - -o "$MODEL_DIR/$f" "$MODEL_REPO/$f?download=true" \
+        || die "download of $f failed ($MODEL_REPO/$f). Re-run to resume."
+    done
+    size=$(wc -c < "$MODEL_DIR/model.safetensors" | tr -d ' ')
+  fi
+  [ "$size" -gt 1000000000 ] || die "model.safetensors is only $size bytes: the download is incomplete, re-run to resume."
   say "model ready ($((size / 1048576)) MiB). It needs roughly 1.5 GB of free RAM while running (F32 weights)."
+fi
+
+# ---- embedding model --------------------------------------------------------
+if [ "$EMBED" = 1 ]; then
+  say "checking the multilingual-e5-base embedding model in $EMBED_DIR (Apache-2.0, about 1.1 GB)"
+  mkdir -p "$EMBED_DIR"
+  for f in "${EMBED_FILES[@]}"; do
+    if [ "$f" = model.safetensors ]; then
+      size=0
+      [ -f "$EMBED_DIR/$f" ] && size=$(wc -c < "$EMBED_DIR/$f" | tr -d ' ')
+      [ "$size" -gt 1000000000 ] && continue
+      say "downloading model.safetensors (resumable)"
+    elif [ -s "$EMBED_DIR/$f" ]; then
+      continue
+    fi
+    curl -fL --retry 3 -C - -o "$EMBED_DIR/$f" "$EMBED_REPO/$f?download=true" \
+      || die "download of $f failed ($EMBED_REPO/$f). Re-run to resume."
+  done
+  size=$(wc -c < "$EMBED_DIR/model.safetensors" | tr -d ' ')
+  [ "$size" -gt 1000000000 ] || die "embedding model.safetensors is only $size bytes: the download is incomplete, re-run to resume."
+  say "embedding model ready ($((size / 1048576)) MiB)."
 fi
 
 # ---- embeddings -------------------------------------------------------------
 if [ "$EMBED" = 1 ]; then
   say "checking the multilingual embedding model (downloads it on first use, then runs it locally)"
-  "$PREFIX/bin/lexshield" embed-check || warn "embed-check failed: the search tab will fall back to keyword-only and say why. Re-run 'lexshield embed-check' to see the error."
+  "$PREFIX/bin/linkup-safesearch" embed-check || warn "embed-check failed: the search tab will fall back to keyword-only and say why. Re-run 'linkup-safesearch embed-check' to see the error."
 fi
 
 # ---- launch -----------------------------------------------------------------
 if [ "$LAUNCH" = 1 ]; then
   say "starting the demo (Ctrl-C to stop). The page asks for a vault passphrase (12+ characters)."
-  ARGS=(serve)
-  [ "$MOCK" = 1 ] && ARGS+=(--mock-linkup)
-  exec "$PREFIX/bin/lexshield" "${ARGS[@]}"
+  [ -f "$SRC/.env" ] || warn "no .env in $SRC: set LINKUP_API_KEY there (or paste a key in the page) to use Linkup."
+  cd "$SRC"
+  exec "$PREFIX/bin/linkup-safesearch" serve
 fi
-say "done. Start it with:  lexshield serve --open"
+say "done. Start it with:  cd $SRC && linkup-safesearch serve"

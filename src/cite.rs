@@ -41,10 +41,12 @@ static ARTICLE_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("article regex")
 });
 static CASELAW_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:Cass\.|Cour de cassation)[^\n]{0,100}?n°\s*\d{2}-\d{2}\.\d{3}").expect("case law regex")
+    Regex::new(r"(?i)(?:Cass\.|Cour de cassation)[^\n]{0,100}?n°\s*\d{2}-\d{2}\.\d{3}")
+        .expect("case law regex")
 });
 static EU_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:directive|règlement)\s*\((?:UE|CE|CEE)\)\s*(?:n°\s*)?\d{2,4}/\d{1,4}").expect("eu regex")
+    Regex::new(r"(?i)\b(?:directive|règlement)\s*\((?:UE|CE|CEE)\)\s*(?:n°\s*)?\d{2,4}/\d{1,4}")
+        .expect("eu regex")
 });
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -60,9 +62,16 @@ fn normalize(s: &str) -> String {
 /// Extract the distinct legal authorities cited in `text`.
 pub fn extract(text: &str) -> Vec<Citation> {
     let mut found = BTreeSet::new();
-    for (kind, re) in [("article", &*ARTICLE_RE), ("case_law", &*CASELAW_RE), ("eu_act", &*EU_RE)] {
+    for (kind, re) in [
+        ("article", &*ARTICLE_RE),
+        ("case_law", &*CASELAW_RE),
+        ("eu_act", &*EU_RE),
+    ] {
         for m in re.find_iter(text) {
-            found.insert(Citation { kind: kind.to_string(), text: normalize(m.as_str()) });
+            found.insert(Citation {
+                kind: kind.to_string(),
+                text: normalize(m.as_str()),
+            });
         }
     }
     found.into_iter().collect()
@@ -133,7 +142,9 @@ pub fn host_is_official(url: &str) -> bool {
         .next()
         .unwrap_or("")
         .to_lowercase();
-    OFFICIAL_DOMAINS.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
+    OFFICIAL_DOMAINS
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
 /// Turn a Linkup structured answer into a verdict. Pure, so it is unit-tested without network.
@@ -141,7 +152,13 @@ pub fn judge(citation: &Citation, answer: &Value) -> CitationReport {
     // Without `includeSources` the response is the raw object; tolerate a `data` wrapper too.
     let obj = answer.get("data").unwrap_or(answer);
     let exists = obj.get("exists").and_then(Value::as_bool).unwrap_or(false);
-    let str_field = |k: &str| obj.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let str_field = |k: &str| {
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
     let official_url = str_field("official_url");
     let verdict = match (exists, official_url.as_deref()) {
         (true, Some(url)) if host_is_official(url) => Verdict::Verified,
@@ -158,7 +175,13 @@ pub fn judge(citation: &Citation, answer: &Value) -> CitationReport {
 }
 
 fn error_report(citation: &Citation, message: String) -> CitationReport {
-    CitationReport { citation: citation.clone(), verdict: Verdict::Error, status: None, official_url: None, evidence: Some(message) }
+    CitationReport {
+        citation: citation.clone(),
+        verdict: Verdict::Error,
+        status: None,
+        official_url: None,
+        evidence: Some(message),
+    }
 }
 
 /// Verify every citation, at most `concurrency` calls in flight. The egress guard runs first.
@@ -173,7 +196,8 @@ pub async fn verify_all(
         let query = build_query(c);
         check_no_tokens(&query)?;
         if let Some(v) = vault {
-            v.egress_check(&query).with_context(|| format!("citation {:?}", c.text))?;
+            v.egress_check(&query)
+                .with_context(|| format!("citation {:?}", c.text))?;
         }
     }
     let gate = Arc::new(Semaphore::new(concurrency.max(1)));
@@ -182,7 +206,10 @@ pub async fn verify_all(
         let (client, gate) = (client.clone(), gate.clone());
         set.spawn(async move {
             let _permit = gate.acquire().await.expect("semaphore open");
-            let report = match client.call(Op::Search, None, Some(&build_request(&c))).await {
+            let report = match client
+                .call(Op::Search, None, Some(&build_request(&c)))
+                .await
+            {
                 Ok(call) => judge(&c, &call.body),
                 Err(e) => error_report(&c, e.to_string()),
             };
@@ -220,25 +247,44 @@ directive (UE) 2019/1937. Cf. article 1240 du Code civil (déjà cité).";
 
     #[test]
     fn request_is_shallow_and_restricted_to_official_domains() {
-        let c = Citation { kind: "article".into(), text: "article 1240 du Code civil".into() };
+        let c = Citation {
+            kind: "article".into(),
+            text: "article 1240 du Code civil".into(),
+        };
         let req = build_request(&c);
         assert_eq!(req["outputType"], "structured");
         assert_eq!(req["depth"], "standard");
         assert!(req["structuredOutputSchema"].is_string());
-        assert!(req["includeDomains"].as_array().unwrap().iter().any(|d| d == "legifrance.gouv.fr"));
-        assert!(req["q"].as_str().unwrap().contains("article 1240 du Code civil"));
+        assert!(
+            req["includeDomains"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d == "legifrance.gouv.fr")
+        );
+        assert!(
+            req["q"]
+                .as_str()
+                .unwrap()
+                .contains("article 1240 du Code civil")
+        );
     }
 
     #[test]
     fn verdict_requires_an_official_source() {
-        let c = Citation { kind: "article".into(), text: "x".into() };
+        let c = Citation {
+            kind: "article".into(),
+            text: "x".into(),
+        };
         let ok = json!({"exists": true, "status": "in_force", "official_url": "https://www.legifrance.gouv.fr/codes/article_lc/1", "evidence": "e"});
         assert_eq!(judge(&c, &ok).verdict, Verdict::Verified);
         let blog = json!({"exists": true, "status": "in_force", "official_url": "https://blog-avocat.example/legifrance.gouv.fr", "evidence": "e"});
         assert_eq!(judge(&c, &blog).verdict, Verdict::Unverifiable);
-        let none = json!({"exists": true, "status": "unknown", "official_url": "", "evidence": "e"});
+        let none =
+            json!({"exists": true, "status": "unknown", "official_url": "", "evidence": "e"});
         assert_eq!(judge(&c, &none).verdict, Verdict::Unverifiable);
-        let fake = json!({"exists": false, "status": "unknown", "official_url": "", "evidence": "e"});
+        let fake =
+            json!({"exists": false, "status": "unknown", "official_url": "", "evidence": "e"});
         assert_eq!(judge(&c, &fake).verdict, Verdict::NotFound);
         let wrapped = json!({"data": ok});
         assert_eq!(judge(&c, &wrapped).verdict, Verdict::Verified);
@@ -248,9 +294,14 @@ directive (UE) 2019/1937. Cf. article 1240 du Code civil (déjà cité).";
     async fn egress_guard_stops_leaking_queries_before_any_network_call() {
         let mut vault = Vault::new();
         vault.register("PERSON", "Jean Dupont");
-        let leaky = Citation { kind: "case_law".into(), text: "Cass. civ., Jean Dupont c/ X, n° 19-12.345".into() };
+        let leaky = Citation {
+            kind: "case_law".into(),
+            text: "Cass. civ., Jean Dupont c/ X, n° 19-12.345".into(),
+        };
         let client = Client::new("key", Some("http://127.0.0.1:9")).unwrap();
-        let err = verify_all(vec![leaky], &client, Some(&vault), 2).await.unwrap_err();
+        let err = verify_all(vec![leaky], &client, Some(&vault), 2)
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("citation"), "{err}");
     }
 
@@ -259,15 +310,35 @@ directive (UE) 2019/1937. Cf. article 1240 du Code civil (déjà cité).";
         let base = crate::mock_linkup::spawn().await.unwrap();
         let client = Client::new("k", Some(&base)).unwrap();
         let cites = vec![
-            Citation { kind: "article".into(), text: "article 1240 du Code civil".into() },
-            Citation { kind: "case_law".into(), text: "Cass. com., 1 janvier 2020, n° 99-99.999".into() },
+            Citation {
+                kind: "article".into(),
+                text: "article 1240 du Code civil".into(),
+            },
+            Citation {
+                kind: "case_law".into(),
+                text: "Cass. com., 1 janvier 2020, n° 99-99.999".into(),
+            },
         ];
         let reports = verify_all(cites, &client, None, 2).await.unwrap();
         // The mock puts the first requested domain in official_url: legifrance.gouv.fr is official.
         assert_eq!(reports[0].verdict, Verdict::Verified, "{:?}", reports[0]);
-        assert_eq!(reports[1].verdict, Verdict::NotFound, "an invented docket number must not verify");
+        assert_eq!(
+            reports[1].verdict,
+            Verdict::NotFound,
+            "an invented docket number must not verify"
+        );
         let bad = Client::new("invalid", Some(&base)).unwrap();
-        let reports = verify_all(vec![Citation { kind: "article".into(), text: "article 1240 du Code civil".into() }], &bad, None, 1).await.unwrap();
+        let reports = verify_all(
+            vec![Citation {
+                kind: "article".into(),
+                text: "article 1240 du Code civil".into(),
+            }],
+            &bad,
+            None,
+            1,
+        )
+        .await
+        .unwrap();
         assert_eq!(reports[0].verdict, Verdict::Error);
         assert!(reports[0].evidence.as_deref().unwrap().contains("401"));
     }

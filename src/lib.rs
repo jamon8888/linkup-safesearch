@@ -1,4 +1,4 @@
-//! lexshield: a local-first PII shield for legal dossiers built on xberg.
+//! linkup-safesearch: a local-first PII shield for legal dossiers built on xberg.
 
 pub mod cite;
 pub mod detector;

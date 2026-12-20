@@ -55,7 +55,12 @@ const HINT_429: &str = " (out of credit, or too many concurrent requests)";
 
 impl LinkupError {
     fn client(message: impl Into<String>) -> Self {
-        Self { status: None, code: "CLIENT_VALIDATION".into(), message: message.into(), details: vec![] }
+        Self {
+            status: None,
+            code: "CLIENT_VALIDATION".into(),
+            message: message.into(),
+            details: vec![],
+        }
     }
 
     /// Parse `{"statusCode":400,"error":{"code","message","details":[...]}}`; tolerate other shapes.
@@ -63,12 +68,25 @@ impl LinkupError {
         let err = body.get("error");
         let (code, message, details) = match err {
             Some(Value::Object(o)) => (
-                o.get("code").and_then(Value::as_str).unwrap_or("ERROR").to_string(),
-                o.get("message").and_then(Value::as_str).unwrap_or("request failed").to_string(),
-                o.get("details").and_then(Value::as_array).cloned().unwrap_or_default(),
+                o.get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ERROR")
+                    .to_string(),
+                o.get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("request failed")
+                    .to_string(),
+                o.get("details")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
             ),
             Some(Value::String(s)) => ("ERROR".into(), s.clone(), vec![]),
-            _ => ("ERROR".into(), body.as_str().unwrap_or("request failed").to_string(), vec![]),
+            _ => (
+                "ERROR".into(),
+                body.as_str().unwrap_or("request failed").to_string(),
+                vec![],
+            ),
         };
         let hint = match status {
             401 => " (invalid or missing API key)",
@@ -77,14 +95,25 @@ impl LinkupError {
             429 => HINT_429,
             _ => "",
         };
-        Self { status: Some(status), code, message: format!("{message}{hint}"), details }
+        Self {
+            status: Some(status),
+            code,
+            message: format!("{message}{hint}"),
+            details,
+        }
     }
 
     /// 429 is ambiguous in Linkup's docs: out of credit (do not retry) or rate limit (retry).
     fn retryable(&self) -> bool {
         match self.status {
-            Some(500) | Some(504) | None => self.code != "CLIENT_VALIDATION" && self.code != "BUDGET",
-            Some(429) => !self.message.replace(HINT_429, "").to_lowercase().contains("credit"),
+            Some(500) | Some(504) | None => {
+                self.code != "CLIENT_VALIDATION" && self.code != "BUDGET"
+            }
+            Some(429) => !self
+                .message
+                .replace(HINT_429, "")
+                .to_lowercase()
+                .contains("credit"),
             _ => false,
         }
     }
@@ -129,7 +158,9 @@ pub fn estimate(op: Op, body: &Value) -> f64 {
         Op::Search => search_cost(&s("depth", "standard"), &s("outputType", "searchResults")),
         Op::Fetch => fetch_cost(
             &s("mode", "standard"),
-            body.get("renderJs").and_then(Value::as_bool).unwrap_or(false),
+            body.get("renderJs")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             body.get("schema").is_some(),
         ),
         Op::ResearchStart => research_cost(&s("reasoningDepth", "L")),
@@ -259,7 +290,9 @@ fn is_date(s: &str) -> bool {
     b.len() == 10
         && b[4] == b'-'
         && b[7] == b'-'
-        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
         && (1..=12).contains(&s[5..7].parse::<u32>().unwrap_or(0))
         && (1..=31).contains(&s[8..10].parse::<u32>().unwrap_or(0))
 }
@@ -274,8 +307,12 @@ fn check_domains(label: &str, domains: &[String]) -> Result<(), LinkupError> {
 fn check_schema_string(schema: &str) -> Result<(), LinkupError> {
     match serde_json::from_str::<Value>(schema) {
         Ok(v) if v.is_object() => Ok(()),
-        Ok(_) => Err(LinkupError::client("structuredOutputSchema: the root must be a JSON object")),
-        Err(e) => Err(LinkupError::client(format!("structuredOutputSchema must be a JSON string: {e}"))),
+        Ok(_) => Err(LinkupError::client(
+            "structuredOutputSchema: the root must be a JSON object",
+        )),
+        Err(e) => Err(LinkupError::client(format!(
+            "structuredOutputSchema must be a JSON string: {e}"
+        ))),
     }
 }
 
@@ -288,18 +325,28 @@ impl SearchRequest {
             return Err(LinkupError::client("depth: flash | fast | standard | deep"));
         }
         if !["searchResults", "sourcedAnswer", "structured"].contains(&self.output_type.as_str()) {
-            return Err(LinkupError::client("outputType: searchResults | sourcedAnswer | structured"));
+            return Err(LinkupError::client(
+                "outputType: searchResults | sourcedAnswer | structured",
+            ));
         }
         match (self.output_type.as_str(), &self.structured_output_schema) {
-            ("structured", None) => return Err(LinkupError::client("structuredOutputSchema: required when outputType is structured")),
+            ("structured", None) => {
+                return Err(LinkupError::client(
+                    "structuredOutputSchema: required when outputType is structured",
+                ));
+            }
             (_, Some(schema)) => check_schema_string(schema)?,
             _ => {}
         }
         if self.include_inline_citations == Some(true) && self.output_type != "sourcedAnswer" {
-            return Err(LinkupError::client("includeInlineCitations only applies to sourcedAnswer"));
+            return Err(LinkupError::client(
+                "includeInlineCitations only applies to sourcedAnswer",
+            ));
         }
         if self.include_sources == Some(true) && self.output_type != "structured" {
-            return Err(LinkupError::client("includeSources only applies to structured"));
+            return Err(LinkupError::client(
+                "includeSources only applies to structured",
+            ));
         }
         check_domains("includeDomains", &self.include_domains)?;
         check_domains("excludeDomains", &self.exclude_domains)?;
@@ -348,7 +395,9 @@ pub struct FetchRequest {
 impl FetchRequest {
     pub fn validate(&self) -> Result<(), LinkupError> {
         if !(self.url.starts_with("http://") || self.url.starts_with("https://")) {
-            return Err(LinkupError::client("url: must start with http:// or https://"));
+            return Err(LinkupError::client(
+                "url: must start with http:// or https://",
+            ));
         }
         if let Some(m) = &self.mode
             && m != "standard"
@@ -413,10 +462,16 @@ impl ResearchRequest {
             return Err(LinkupError::client("reasoningDepth: S | M | L | XL"));
         }
         if !["sourcedAnswer", "structured"].contains(&self.output_type.as_str()) {
-            return Err(LinkupError::client("outputType: sourcedAnswer | structured"));
+            return Err(LinkupError::client(
+                "outputType: sourcedAnswer | structured",
+            ));
         }
         match (self.output_type.as_str(), &self.structured_output_schema) {
-            ("structured", None) => return Err(LinkupError::client("structuredOutputSchema: required when outputType is structured")),
+            ("structured", None) => {
+                return Err(LinkupError::client(
+                    "structuredOutputSchema: required when outputType is structured",
+                ));
+            }
             (_, Some(schema)) => check_schema_string(schema)?,
             _ => {}
         }
@@ -443,7 +498,9 @@ pub fn validate_body(op: Op, body: &Value) -> Result<(), LinkupError> {
         Op::Fetch => typed::<FetchRequest>(body)?.validate(),
         Op::ResearchStart => typed::<ResearchRequest>(body)?.validate(),
         Op::TasksCreate => {
-            let items = body.as_array().ok_or_else(|| LinkupError::client("body: a JSON array of {type, input}"))?;
+            let items = body
+                .as_array()
+                .ok_or_else(|| LinkupError::client("body: a JSON array of {type, input}"))?;
             if items.is_empty() || items.len() > 100 {
                 return Err(LinkupError::client("tasks: between 1 and 100 items"));
             }
@@ -463,7 +520,10 @@ pub fn validate_body(op: Op, body: &Value) -> Result<(), LinkupError> {
             Ok(())
         }
         Op::ExtractStart => {
-            if body.get("q").and_then(Value::as_str).is_none_or(|q| q.trim().is_empty())
+            if body
+                .get("q")
+                .and_then(Value::as_str)
+                .is_none_or(|q| q.trim().is_empty())
                 || body.get("url").and_then(Value::as_str).is_none()
             {
                 return Err(LinkupError::client("extract: q and url are required"));
@@ -493,7 +553,12 @@ pub fn source_urls(body: &Value) -> Vec<String> {
     let mut urls = Vec::new();
     for key in ["results", "sources"] {
         if let Some(items) = body.get(key).and_then(Value::as_array) {
-            urls.extend(items.iter().filter_map(|i| i.get("url").and_then(Value::as_str)).map(String::from));
+            urls.extend(
+                items
+                    .iter()
+                    .filter_map(|i| i.get("url").and_then(Value::as_str))
+                    .map(String::from),
+            );
         }
     }
     // structured + includeSources => {data, sources}; research => output.{answer,sources}
@@ -511,10 +576,18 @@ pub fn answer_text(body: &Value) -> String {
         return a.to_string();
     }
     if let Some(items) = out.get("results").and_then(Value::as_array) {
-        return items.iter().filter_map(|i| i.get("content").and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
+        return items
+            .iter()
+            .filter_map(|i| i.get("content").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     let data = out.get("data").unwrap_or(out);
-    if data.is_object() || data.is_array() { data.to_string() } else { String::new() }
+    if data.is_object() || data.is_array() {
+        data.to_string()
+    } else {
+        String::new()
+    }
 }
 
 pub fn envelope_status(body: &Value) -> &str {
@@ -552,13 +625,21 @@ pub struct Client {
 
 impl Client {
     pub fn new(api_key: &str, base_url: Option<&str>) -> anyhow::Result<Self> {
-        let base = base_url.unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/').to_string();
+        let base = base_url
+            .unwrap_or(DEFAULT_BASE_URL)
+            .trim_end_matches('/')
+            .to_string();
         Ok(Self {
-            http: reqwest::Client::builder().timeout(Duration::from_secs(120)).build()?,
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(120))
+                .build()?,
             base,
             key: api_key.trim().to_string(),
             // 8 requests/s: under the documented 10 QPS per organization.
-            throttle: Arc::new(Throttle { next: tokio::sync::Mutex::new(Instant::now()), interval: Duration::from_millis(125) }),
+            throttle: Arc::new(Throttle {
+                next: tokio::sync::Mutex::new(Instant::now()),
+                interval: Duration::from_millis(125),
+            }),
             ledger: Arc::new(Mutex::new(Ledger::default())),
             max_attempts: 3,
             backoff: Duration::from_millis(500),
@@ -596,7 +677,10 @@ impl Client {
             return Err(LinkupError {
                 status: None,
                 code: "BUDGET".into(),
-                message: format!("budget guard: ${:.3} spent of ${b:.2}, this call would cost ~${cost:.3}", l.spent),
+                message: format!(
+                    "budget guard: ${:.3} spent of ${b:.2}, this call would cost ~${cost:.3}",
+                    l.spent
+                ),
                 details: vec![],
             });
         }
@@ -611,9 +695,23 @@ impl Client {
     }
 
     /// Call any operation. `id` is the path parameter of `*_get` operations.
-    pub async fn call(&self, op: Op, id: Option<&str>, body: Option<&Value>) -> Result<Call, LinkupError> {
-        if op.needs_id() && id.is_none_or(|i| i.is_empty() || !i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
-            return Err(LinkupError::client("id: required (letters, digits, - and _)"));
+    pub async fn call(
+        &self,
+        op: Op,
+        id: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<Call, LinkupError> {
+        if op.needs_id()
+            && id.is_none_or(|i| {
+                i.is_empty()
+                    || !i
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            })
+        {
+            return Err(LinkupError::client(
+                "id: required (letters, digits, - and _)",
+            ));
         }
         if let Some(b) = body {
             validate_body(op, b)?;
@@ -627,7 +725,11 @@ impl Client {
 
         for attempt in 1..=self.max_attempts {
             self.throttle.wait().await;
-            let mut req = if method == "GET" { self.http.get(&url) } else { self.http.post(&url) };
+            let mut req = if method == "GET" {
+                self.http.get(&url)
+            } else {
+                self.http.post(&url)
+            };
             req = req.bearer_auth(&self.key);
             if let Some(b) = body {
                 req = req.json(b);
@@ -636,7 +738,8 @@ impl Client {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
                     let text = resp.text().await.unwrap_or_default();
-                    let parsed = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    let parsed =
+                        serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
                     if (200..300).contains(&status) {
                         return Ok(Call {
                             status,
@@ -671,17 +774,32 @@ impl Client {
 
     pub async fn search(&self, req: &SearchRequest) -> Result<Call, LinkupError> {
         req.validate()?;
-        self.call(Op::Search, None, Some(&serde_json::to_value(req).expect("serializable"))).await
+        self.call(
+            Op::Search,
+            None,
+            Some(&serde_json::to_value(req).expect("serializable")),
+        )
+        .await
     }
 
     pub async fn fetch(&self, req: &FetchRequest) -> Result<Call, LinkupError> {
         req.validate()?;
-        self.call(Op::Fetch, None, Some(&serde_json::to_value(req).expect("serializable"))).await
+        self.call(
+            Op::Fetch,
+            None,
+            Some(&serde_json::to_value(req).expect("serializable")),
+        )
+        .await
     }
 
     pub async fn research_start(&self, req: &ResearchRequest) -> Result<Call, LinkupError> {
         req.validate()?;
-        self.call(Op::ResearchStart, None, Some(&serde_json::to_value(req).expect("serializable"))).await
+        self.call(
+            Op::ResearchStart,
+            None,
+            Some(&serde_json::to_value(req).expect("serializable")),
+        )
+        .await
     }
 
     pub async fn research_get(&self, id: &str) -> Result<Call, LinkupError> {
@@ -690,12 +808,21 @@ impl Client {
 
     pub async fn credits(&self) -> Result<f64, LinkupError> {
         let c = self.call(Op::Credits, None, None).await?;
-        c.body.get("balance").and_then(Value::as_f64).ok_or_else(|| LinkupError::client("unexpected /credits/balance response"))
+        c.body
+            .get("balance")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| LinkupError::client("unexpected /credits/balance response"))
     }
 
     /// Poll an async job (`research_get` or `task_get`) until `completed`/`failed`.
     /// The docs ask for 5-10 s between polls and rate-limit beyond 1 req/s; default `poll` is 5 s.
-    pub async fn wait(&self, op: Op, id: &str, poll: Duration, timeout: Duration) -> Result<Call, LinkupError> {
+    pub async fn wait(
+        &self,
+        op: Op,
+        id: &str,
+        poll: Duration,
+        timeout: Duration,
+    ) -> Result<Call, LinkupError> {
         let started = Instant::now();
         loop {
             let call = self.call(op, Some(id), None).await?;
@@ -707,7 +834,11 @@ impl Client {
                 return Err(LinkupError {
                     status: None,
                     code: "TIMEOUT".into(),
-                    message: format!("job {id} still {:?} after {}s", envelope_status(&call.body), timeout.as_secs()),
+                    message: format!(
+                        "job {id} still {:?} after {}s",
+                        envelope_status(&call.body),
+                        timeout.as_secs()
+                    ),
                     details: vec![],
                 });
             }
@@ -737,7 +868,12 @@ pub fn guard_json(value: &Value, vault: Option<&Vault>) -> anyhow::Result<()> {
 
 /// A search request with sensible legal defaults.
 pub fn search_request(q: &str, depth: &str, output_type: &str) -> SearchRequest {
-    SearchRequest { q: q.to_string(), depth: depth.to_string(), output_type: output_type.to_string(), ..Default::default() }
+    SearchRequest {
+        q: q.to_string(),
+        depth: depth.to_string(),
+        output_type: output_type.to_string(),
+        ..Default::default()
+    }
 }
 
 /// JSON schema (as the *string* Linkup wants) for a free-form legal answer with sources.
@@ -772,7 +908,10 @@ mod tests {
             {"type": "fetch", "input": {"url": "https://a.example"}},
             {"type": "research", "input": {"q": "y", "reasoningDepth": "M", "outputType": "sourcedAnswer"}}
         ]);
-        assert!((estimate(Op::TasksCreate, &batch) - (0.005 + 0.001 + 0.5)).abs() < 1e-9, "no batch discount");
+        assert!(
+            (estimate(Op::TasksCreate, &batch) - (0.005 + 0.001 + 0.5)).abs() < 1e-9,
+            "no batch discount"
+        );
     }
 
     #[test]
@@ -781,7 +920,12 @@ mod tests {
         assert!(ok.validate().is_ok());
         let mut r = ok.clone();
         r.output_type = "structured".into();
-        assert!(r.validate().unwrap_err().message.contains("structuredOutputSchema"));
+        assert!(
+            r.validate()
+                .unwrap_err()
+                .message
+                .contains("structuredOutputSchema")
+        );
         r.structured_output_schema = Some("[1]".into());
         assert!(r.validate().unwrap_err().message.contains("root"));
         r.structured_output_schema = Some(answer_schema());
@@ -800,14 +944,24 @@ mod tests {
         assert!(r.validate().is_err());
         let mut r = ok;
         r.include_sources = Some(true);
-        assert!(r.validate().is_err(), "includeSources is a structured-only option");
+        assert!(
+            r.validate().is_err(),
+            "includeSources is a structured-only option"
+        );
     }
 
     #[test]
     fn fetch_and_research_validation() {
-        let f = FetchRequest { url: "ftp://x".into(), ..Default::default() };
+        let f = FetchRequest {
+            url: "ftp://x".into(),
+            ..Default::default()
+        };
         assert!(f.validate().is_err());
-        let f = FetchRequest { url: "https://x.fr".into(), instructions: Some("get it".into()), ..Default::default() };
+        let f = FetchRequest {
+            url: "https://x.fr".into(),
+            instructions: Some("get it".into()),
+            ..Default::default()
+        };
         assert!(f.validate().unwrap_err().message.contains("schema"));
         let f = FetchRequest {
             url: "https://x.fr".into(),
@@ -816,9 +970,19 @@ mod tests {
             ..Default::default()
         };
         assert!(f.validate().is_err());
-        let r = ResearchRequest { q: "q".into(), reasoning_depth: Some("XXL".into()), output_type: "sourcedAnswer".into(), ..Default::default() };
+        let r = ResearchRequest {
+            q: "q".into(),
+            reasoning_depth: Some("XXL".into()),
+            output_type: "sourcedAnswer".into(),
+            ..Default::default()
+        };
         assert!(r.validate().is_err());
-        let r = ResearchRequest { q: "q".into(), reasoning_depth: Some("S".into()), output_type: "sourcedAnswer".into(), ..Default::default() };
+        let r = ResearchRequest {
+            q: "q".into(),
+            reasoning_depth: Some("S".into()),
+            output_type: "sourcedAnswer".into(),
+            ..Default::default()
+        };
         assert!(r.validate().is_ok());
     }
 
@@ -832,7 +996,10 @@ mod tests {
         assert_eq!(v["outputType"], "structured");
         assert_eq!(v["includeDomains"][0], "legifrance.gouv.fr");
         assert_eq!(v["maxResults"], 5);
-        assert!(v.get("includeImages").is_none(), "unset options are omitted");
+        assert!(
+            v.get("includeImages").is_none(),
+            "unset options are omitted"
+        );
         assert!(v["structuredOutputSchema"].is_string());
     }
 
@@ -843,9 +1010,15 @@ mod tests {
         assert_eq!(e.code, "VALIDATION_ERROR");
         assert!(e.to_string().contains("[q: required]"));
         assert!(!e.retryable());
-        let credit = LinkupError::from_response(429, &json!({"error": {"code": "INSUFFICIENT_CREDIT", "message": "You are out of credit"}}));
+        let credit = LinkupError::from_response(
+            429,
+            &json!({"error": {"code": "INSUFFICIENT_CREDIT", "message": "You are out of credit"}}),
+        );
         assert!(!credit.retryable(), "never retry an empty wallet");
-        let rate = LinkupError::from_response(429, &json!({"error": {"code": "TOO_MANY_REQUESTS", "message": "too many concurrent requests"}}));
+        let rate = LinkupError::from_response(
+            429,
+            &json!({"error": {"code": "TOO_MANY_REQUESTS", "message": "too many concurrent requests"}}),
+        );
         assert!(rate.retryable());
         assert!(LinkupError::from_response(504, &Value::Null).retryable());
         assert!(!LinkupError::from_response(401, &Value::Null).retryable());
@@ -871,18 +1044,29 @@ mod tests {
         let body = json!([{"type": "search", "input": {"q": "Contrat de Jean Dupont"}}]);
         assert!(guard_json(&body, Some(&v)).is_err());
         assert!(guard_json(&json!({"q": "article 1240 du Code civil"}), Some(&v)).is_ok());
-        assert!(guard_json(&json!({"q": "voir [PERSON_1]"}), None).is_err(), "raw tokens never leave");
+        assert!(
+            guard_json(&json!({"q": "voir [PERSON_1]"}), None).is_err(),
+            "raw tokens never leave"
+        );
     }
 
     #[tokio::test]
     async fn budget_guard_refuses_before_any_network_call() {
         // Port 9 (discard) is never contacted: the guard trips first.
-        let c = Client::new("k", Some("http://127.0.0.1:9")).unwrap().with_budget(Some(0.01));
+        let c = Client::new("k", Some("http://127.0.0.1:9"))
+            .unwrap()
+            .with_budget(Some(0.01));
         let deep = search_request("q", "deep", "searchResults");
         let err = c.search(&deep).await.unwrap_err();
         assert_eq!(err.code, "BUDGET");
         assert_eq!(c.spent(), 0.0);
-        let err = c.call(Op::ResearchGet, Some("../x"), None).await.unwrap_err();
-        assert_eq!(err.code, "CLIENT_VALIDATION", "path parameters are validated");
+        let err = c
+            .call(Op::ResearchGet, Some("../x"), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.code, "CLIENT_VALIDATION",
+            "path parameters are validated"
+        );
     }
 }

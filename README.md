@@ -1,8 +1,9 @@
-# lexshield
+# Linkup SafeSearch
 
 Local-first PII shield for legal dossiers, built on [xberg](https://github.com/xberg-io/xberg)
-(extraction + GLiNER NER + redaction). One binary, no server, nothing leaves the machine except
-**public legal references** you explicitly ask to verify.
+(extraction + GLiNER NER + redaction). One binary and a local browser demo. Linkup receives only
+public legal references when requested; optional NVIDIA synthesis receives sanitized passages only
+when selected in Search.
 
 ```
 dossier/ (pdf, docx, html, csv, eml, xlsx, zip ...)
@@ -18,22 +19,43 @@ out/doc-001.md …  +  manifest.json        ──►  safe to hand to an LLM / 
         find / forget ──► vault lookups and right-to-erasure
 ```
 
-## Quick start (browser demo)
+## Quick start (real browser demo)
 
 ```bash
-./install.sh --mock          # builds, installs ~/.local/bin/lexshield, opens http://127.0.0.1:7777
-./install.sh --with-gliner2  # + GLiNER2 PII model (~1.2 GB, Candle backend) in ~/.lexshield/models/gliner2-pii
-./install.sh --with-embeddings  # + multilingual-e5-base search embeddings (ONNX Runtime; ~1 GB model on first use)
-./install.sh --with-ocr      # + Tesseract OCR for scans/images (needs cmake and a C++ compiler)
-./install.sh --dry-run       # check prerequisites, change nothing
+# macOS or Windows: one interactive installer (Rust, models, API onboarding, build, launch)
+python3 install.py            # macOS
+py install.py                 # Windows PowerShell
+python3 install.py --with-ocr # opt into Tesseract OCR when its native dependencies are available
+python3 install.py --dry-run  # print the plan without changing anything
 ```
 
-Needs Rust >= 1.92 (the script offers rustup), a C compiler, curl. Windows: use WSL2.
-`--mock` serves an **offline mock** of the Linkup API (a yellow MOCK banner stays on screen); drop it
-and set `LINKUP_API_KEY` (or paste the key in the page) to talk to the real API.
+`install.py` is the canonical cross-platform installer. In a real terminal it opens a
+dependency-free keyboard TUI (`↑`/`↓`, `Enter`, `Esc`) for OCR and dependency choices,
+then asks for the Linkup and optional NVIDIA keys with hidden input. It writes keys only
+to the ignored owner-private `.env`, downloads the real GLiNER2 and `multilingual-e5-base`
+caches resumably, builds the optimized release binary, and starts the local demo. Use
+`--plain` for classic prompts or CI. The passphrase is requested by the browser and is
+not stored by the installer. `install.sh` remains available as the legacy macOS/Linux
+shell installer.
 
-The page has five tabs:
+The default install is **real end to end**: the local PII detector is
+`fastino/gliner2-privacy-filter-PII-multi` (Candle, ~1.2 GB in `~/.linkup-safesearch/models/gliner2-pii`),
+search embeddings are `multilingual-e5-base` (XLM-Roberta run locally with Candle, ~1.1 GB in
+`~/.linkup-safesearch/models/multilingual-e5-base`), and the
+demo calls the live Linkup API using `LINKUP_API_KEY` from the ignored `.env` (or a key pasted in the page).
+The CLI loads `.env` from the working directory on startup; keep that file private and outside Git.
+`./install.sh --mock` and `serve --mock-linkup` are no longer part of the demo; the hidden `--mock-linkup`
+flag remains only for offline tests. NVIDIA's hosted endpoints are [free for prototyping under its Developer
+Program](https://docs.api.nvidia.com/nim/docs/run-anywhere); production use has different terms.
 
+The page has six tabs:
+
+- **Workspace**: the combined flow — local RAG over the pseudonymized dossier plus live Linkup `/search`.
+  Ask one question; local hybrid retrieval returns verbatim, re-read citations and extracts public legal
+  authorities; only the clean public query (optionally grounded with those authorities) is sent to Linkup.
+  Choose depth (`flash`/`fast`/`standard`/`deep`), output (`sourcedAnswer`/`searchResults`/`structured`),
+  official-domain restriction, budget guard, and optional authority verification. The exact outbound JSON is
+  shown, every Linkup source can be opened with `/fetch`, and the egress guard runs before any call.
 - **Dossier**: drop several files or a folder (pdf, docx/doc, xlsx/xls/csv, pptx, odt, html, eml, txt, zip...), list the
   known parties, switch detection layers on and off, run. For each document: what xberg extracted
   (MIME, native/ocr/mixed, pages, tables, quality, warnings), a timed pipeline trace, the pseudonymized
@@ -56,17 +78,18 @@ The page has five tabs:
 ## CLI
 
 ```bash
-export LEXSHIELD_PASSPHRASE='at-least-12-characters'      # never as a flag: it shows in `ps`
+export LINKUP_SAFESEARCH_PASSPHRASE='at-least-12-characters'      # never as a flag: it shows in `ps`
 
-lexshield ingest examples/dossier --out out --terms-file examples/parties.txt
-lexshield ingest dossier --regex email,iban --no-french --ner-dir ~/.lexshield/models/gliner2-pii
-lexshield eval   examples/dossier --gold examples/gold.json --terms-file examples/parties.txt   # exit 4 on any leak
-lexshield cite   out/doc-001.md --dry-run                   # see exactly what would leave the machine
-LINKUP_API_KEY=... lexshield cite out/doc-001.md            # verify the citations
-lexshield rehydrate answer.md --strict                      # put the real names back (fails on unknown tokens)
-lexshield find dupont                                       # what does the vault know?
-lexshield forget "marie curie" marie.curie@labo.fr          # dry run; add --yes to erase
-lexshield serve --mock-linkup                               # the browser demo
+linkup-safesearch ingest examples/dossier --out out --terms-file examples/parties.txt
+linkup-safesearch ingest dossier --regex email,iban --no-french --ner-dir ~/.linkup-safesearch/models/gliner2-pii
+linkup-safesearch eval   examples/dossier --gold examples/gold.json --terms-file examples/parties.txt   # exit 4 on any leak
+linkup-safesearch cite   out/doc-001.md --dry-run                   # see exactly what would leave the machine
+linkup-safesearch cite out/doc-001.md            # verify the citations with LINKUP_API_KEY from .env
+linkup-safesearch rehydrate answer.md --strict                      # put the real names back (fails on unknown tokens)
+linkup-safesearch find dupont                                       # what does the vault know?
+linkup-safesearch forget "marie curie" marie.curie@labo.fr          # dry run; add --yes to erase
+linkup-safesearch serve                                             # the real browser demo
+linkup-safesearch embed-check                                       # verify the real multilingual embedding model
 ```
 
 ## Detection layers
@@ -78,7 +101,7 @@ Every layer feeds one xberg redaction pass; the UI and `--regex/--no-french/--no
 | xberg regex | xberg's deterministic built-ins, validated (IBAN checksum, Luhn) | email, phone, iban, credit_card, ip_address, date_of_birth (+ ssn, postal_code, swift_bic, off by default) |
 | French patterns | regexes in `src/legal.rs` | spaced French phones, NIR, SIREN/SIRET, RG numbers, plates, birth dates |
 | Known parties | `--term LABEL=value` | names/companies the lawyer already knows: exact, every occurrence |
-| ML (optional) | GLiNER2 PII (Candle, `--features gliner2`) or GLiNER v2.5 ONNX (`--features gliner`) | names, addresses, ids nobody listed |
+| ML (default, 42 labels) | GLiNER2 PII (Candle, `--features gliner2`, on by default; `--features gliner` switches to GLiNER v2.5 ONNX) | names, addresses, ids nobody listed |
 
 xberg reads an *empty* category set as "all defaults" (including SWIFT/BIC), so "regex layer off" is
 implemented with a sentinel category; a unit test pins it.
@@ -114,10 +137,11 @@ the display only.
 - **Chunks**: sentence-aligned (~800 chars, one sentence of overlap), abbreviation-aware (`Cass. com.`, `art. 1240`, `L. 442-1`),
   extractor-flattened headings split off, every chunk an exact substring of its document with byte/char offsets.
 - **Keyword**: BM25 (k1 1.2, b 0.75) on accent-folded, plural-folded terms; pseudonym tokens stay whole so `[PERSON_2]` is searchable.
-- **Dense**: through xberg embeddings, default preset `multilingual` (multilingual-e5-base, 768 d, 100+ languages) with the
-  `query: ` / `passage: ` prefixes E5 needs; `arctic-embed-m-v2.0` and `qwen3-embedding-0.6b` via `--embedder` (their query prefixes
-  come from xberg). Build with `--features embeddings` / `install.sh --with-embeddings`. `lexshield embed-check` loads the model and
-  checks with real vectors that a French question lands closer to an English answer than to unrelated text.
+- **Dense**: real `multilingual-e5-base` (XLM-Roberta, 768 d, 100+ languages) run locally with Candle from
+  `~/.linkup-safesearch/models/multilingual-e5-base` (override with `LINKUP_SAFESEARCH_EMBED_MODEL_DIR` or `--embedder path:<dir>`),
+  with the `query: ` / `passage: ` prefixes E5 needs. Built by default with `--features embeddings`; `install.sh` downloads the
+  files. `linkup-safesearch embed-check` loads the model and checks with real vectors that a French question lands closer to an
+  English answer than to unrelated text.
 - **Without** the feature the index uses a spelling-only hashing embedder, and the page says so (it will not find an English
   passage for a French question). If the model fails to load, the index still builds keyword-only and shows the error.
 - **Hybrid**: reciprocal-rank fusion (k 60) of the top 50 of each. Each hit shows its keyword rank, semantic rank and cosine; a hit
@@ -125,8 +149,12 @@ the display only.
 - **Answer**: *extractive*. The best sentences of the best chunks, in document order, each cited as `[n]` with
   `(document, char start, char end)`. The page re-reads the document at that span and shows `re-read ✓`; headings are never answers.
   Nothing is generated, so nothing can be invented; the selection is a ranking, not understanding.
-- **Optional LLM synthesis** (off unless you set `LEXSHIELD_LLM_KEY`, then chosen per query; `LEXSHIELD_LLM_FORMAT` anthropic|openai,
-  `LEXSHIELD_LLM_URL`, `LEXSHIELD_LLM_MODEL`; defaults to the Anthropic Messages API, `claude-sonnet-5-5`): the top 5 sanitized passages
+- **Optional LLM synthesis** (chosen per query): with `NVIDIA_API_KEY`, the default is
+  [`nvidia/nemotron-3.5-lightning-30b-a3b`](https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-5-lightning-30b-a3b-infer)
+  at `https://integrate.api.nvidia.com/v1/chat/completions`. The client sends `stream: false` and
+  `reasoning_budget: 0` so this endpoint returns JSON in the answer content. For a different provider,
+  set `LINKUP_SAFESEARCH_LLM_FORMAT` (`nvidia`, `anthropic`, or `openai`), `LINKUP_SAFESEARCH_LLM_URL`,
+  `LINKUP_SAFESEARCH_LLM_MODEL`, and `LINKUP_SAFESEARCH_LLM_KEY`. The top 5 sanitized passages
   are sent (egress guard: refused if any original value is in them; the UI shows the endpoint). The model must return claims with
   verbatim quotes; each quote is located word for word in the corpus. A claim is "grounded" only if it has quotes and all of them
   are found; the rest are shown as NOT grounded. This proves the quotes are real, **not** that the claim follows from them.
@@ -166,9 +194,11 @@ Verified in the build sandbox (`cargo test`: 70+ tests, `cargo clippy` clean; re
 
 **Not verified:**
 
-- **Live Linkup.** The sandbox blocks `api.linkup.so`. The client follows the public documentation
+- **Live Linkup search.** The supplied key returned HTTP 200 from `/credits/balance` and a one-result
+  `/search` call for a public GDPR reference on 20 December 2026; that result came from `eur-lex.europa.eu`.
+  Citation verification and research have not been run against the live service. The client follows the public documentation
   (read December 2026) and is tested against a mock written from the same documentation, so a shared misreading
-  would pass both. First real run: use `--budget` small, check `/credits/balance` before and after (the report shows the
+  would pass both. First real search: use `--budget` small, check `/credits/balance` before and after (the report shows the
   measured difference next to the estimate). Costs in reports are the published price table, not billing data.
   `/extract` is closed beta: expect 403 unless enabled. The mock's latencies, sources and answers say nothing about Linkup.
 - **GLiNER / GLiNER2 inference.** The sandbox cannot download model weights or the ONNX runtime. The GLiNER2 (Candle) path builds with `--features gliner2` and its filtering is unit-tested; the ONNX path was
@@ -177,13 +207,14 @@ Verified in the build sandbox (`cargo test`: 70+ tests, `cargo clippy` clean; re
   data: use the layer ablation and gold file on **your** documents, and keep known parties as the safety net.
 - **OCR.** Built behind `--features ocr` but not compiled here (the Tesseract/Leptonica source download is blocked).
   Without the feature a PNG fails with a clear message and a scanned PDF yields no text (the UI says so).
-- **Embedding models.** Never run here (the ONNX Runtime and Hugging Face downloads are blocked). The model call
-  (`xberg::embed_texts_async`, E5 prefixes, batching) type-checks against xberg's static backend with the same API, but no
-  multilingual-e5 / arctic / qwen3 vector was ever computed, so **multilingual retrieval quality is unmeasured**. What *is* tested:
-  chunking, BM25, RRF, citations, the extractive answer, the cross-language plumbing (with a hand-written concept lexicon, a clearly
-  labelled TEST DOUBLE: it proves the wiring, not the model), and the honest fallbacks. Run `lexshield embed-check` and the
-  retrieval check on your machine before trusting it. The reranker xberg offers (`bge-reranker-v2-m3`) is not wired.
-- **LLM synthesis** is tested against a mock endpoint (both API formats, quote verification, egress block), never against a real model.
+- **Embedding models.** `multilingual-e5-base` now runs locally through Candle (XLM-Roberta, 768 dimensions); `embed-check`
+  has been run successfully on this Mac with a real vector (French question vs English answer: 0.857; unrelated text: 0.727).
+  This is a smoke check, not a quality benchmark: corpus-specific retrieval quality still needs evaluation on your documents.
+  The reranker xberg offers (`bge-reranker-v2-m3`) is not wired. The hand-written concept lexicon remains a clearly labelled
+  TEST DOUBLE used only for offline pipeline tests.
+- **LLM synthesis** is tested against a mock endpoint (Anthropic, OpenAI and NVIDIA formats, quote verification, egress block).
+  A synthetic JSON prompt returned successfully from NVIDIA's live Nemotron endpoint on 20 December 2026;
+  full dossier synthesis and legal answer quality have not been measured against that model.
 - **The 42 labels on the real model.** The mapping, modes, filters, stats and UI are tested with a fixed-detection test double
   (`--ner-fixture examples/ner-fixture.json`, labelled in the UI); the model has never run here, so which labels it actually fires,
   and how well, is unknown until you run it on your documents (the per-label table is there for that).

@@ -4,112 +4,378 @@
 <meta charset="utf-8">
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lexshield</title>
+<title>Linkup SafeSearch</title>
 <style>
-:root{--bg:#f6f5f1;--panel:#fff;--ink:#1d1d1b;--mute:#6b6a64;--line:#dedcd3;--accent:#1f5f4a;--accent-ink:#fff;
---party:#2457a6;--french:#0d7a6a;--regex:#a8650a;--ml:#7a3fb0;--none:#777;--bad:#b3261e;--good:#1b7a3d;--warn:#946200;
---chip-bg:#eef0f4;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--panel:#1f1f1d;--ink:#ecebe6;--mute:#9a998f;--line:#35342f;--accent:#4fb08f;--accent-ink:#0b1b15;
---party:#7aa7f0;--french:#4cc2b0;--regex:#e0a04a;--ml:#c19af0;--none:#999;--bad:#f2766d;--good:#5fd08a;--warn:#e0b64a;--chip-bg:#2a2a27}}
+:root{
+  color-scheme:light;
+  --bg:#f6f7fb;--bg-glow-1:rgba(99,91,255,.11);--bg-glow-2:rgba(14,165,233,.08);
+  --panel:#ffffff;--panel-2:#fbfbfe;--field:#f8f9fc;--header:rgba(255,255,255,.84);
+  --ink:#101828;--ink-2:#344054;--mute:#667085;--line:#e4e7ec;--line-strong:#d0d5dd;
+  --accent:#4f46e5;--accent-2:#7c3aed;--accent-ink:#ffffff;--accent-soft:rgba(79,70,229,.12);--accent-softer:rgba(79,70,229,.07);
+  --local:#0f766e;--local-soft:rgba(15,118,110,.10);
+  --party:#2457a6;--french:#0d7a6a;--regex:#a8650a;--ml:#7a3fb0;--none:#667085;
+  --bad:#b42318;--good:#067647;--warn:#b54708;--warn-soft:#fff6e5;--bad-soft:#fef3f2;--good-soft:#ecfdf3;
+  --chip-bg:#f2f4f7;--code-bg:#f8f9fc;
+  --shadow-sm:0 1px 2px rgba(16,24,40,.05);--shadow-md:0 4px 14px rgba(16,24,40,.07);--shadow-lg:0 18px 44px rgba(16,24,40,.12);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --bg:#0c0e14;--bg-glow-1:rgba(124,92,255,.18);--bg-glow-2:rgba(14,165,233,.10);
+  --panel:#141824;--panel-2:#181d2b;--field:#0f131d;--header:rgba(12,14,20,.82);
+  --ink:#f2f4f8;--ink-2:#cbd2e0;--mute:#8f9aae;--line:#252b3b;--line-strong:#343d52;
+  --accent:#8f8cf8;--accent-2:#b28cff;--accent-ink:#0d1020;--accent-soft:rgba(143,140,248,.18);--accent-softer:rgba(143,140,248,.10);
+  --local:#4fd1c5;--local-soft:rgba(79,209,197,.12);
+  --party:#7aa7f0;--french:#4cc2b0;--regex:#e0a04a;--ml:#c19af0;--none:#9aa5b8;
+  --bad:#f97066;--good:#47cd89;--warn:#fdb022;--warn-soft:#2c2110;--bad-soft:#2b1516;--good-soft:#10261b;
+  --chip-bg:#1d2332;--code-bg:#0f131d;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.28);--shadow-md:0 6px 18px rgba(0,0,0,.34);--shadow-lg:0 24px 60px rgba(0,0,0,.52);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme=light]){
+    color-scheme:dark;
+    --bg:#0c0e14;--bg-glow-1:rgba(124,92,255,.18);--bg-glow-2:rgba(14,165,233,.10);
+    --panel:#141824;--panel-2:#181d2b;--field:#0f131d;--header:rgba(12,14,20,.82);
+    --ink:#f2f4f8;--ink-2:#cbd2e0;--mute:#8f9aae;--line:#252b3b;--line-strong:#343d52;
+    --accent:#8f8cf8;--accent-2:#b28cff;--accent-ink:#0d1020;--accent-soft:rgba(143,140,248,.18);--accent-softer:rgba(143,140,248,.10);
+    --local:#4fd1c5;--local-soft:rgba(79,209,197,.12);
+    --party:#7aa7f0;--french:#4cc2b0;--regex:#e0a04a;--ml:#c19af0;--none:#9aa5b8;
+    --bad:#f97066;--good:#47cd89;--warn:#fdb022;--warn-soft:#2c2110;--bad-soft:#2b1516;--good-soft:#10261b;
+    --chip-bg:#1d2332;--code-bg:#0f131d;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.28);--shadow-md:0 6px 18px rgba(0,0,0,.34);--shadow-lg:0 24px 60px rgba(0,0,0,.52);
+  }
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
-header h1{font-size:16px;margin:0;letter-spacing:.2px}
-header .sub{color:var(--mute);font-size:12px}
-nav{display:flex;gap:4px;margin-left:auto}
-nav button{background:none;border:1px solid transparent;border-radius:6px;padding:6px 12px;color:var(--mute);cursor:pointer;font:inherit}
-nav button[aria-selected=true]{color:var(--ink);border-color:var(--line);background:var(--bg)}
-main{max-width:1280px;margin:0 auto;padding:16px 20px 60px}
-.banner{padding:8px 14px;border-radius:6px;margin-bottom:12px;font-size:13px}
-.banner.mock{background:#fde7a8;color:#4a3500;border:2px solid #d9a400;font-weight:600}
-.banner.info{background:var(--chip-bg);border:1px solid var(--line)}
-.banner.err{background:#fbe4e2;color:#7a1610;border:1px solid #e6a8a3}
-@media (prefers-color-scheme:dark){.banner.err{background:#3a1b19;color:#f6bcb7;border-color:#6e332e}}
-.grid{display:grid;grid-template-columns:340px 1fr;gap:16px;align-items:start}
-@media (max-width:900px){.grid{grid-template-columns:1fr}}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
-.card h2{font-size:13px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute);font-weight:600}
-.card h3{font-size:14px;margin:12px 0 6px}
-button.primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:6px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
-button.secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
-button:disabled{opacity:.5;cursor:not-allowed}
-input[type=text],input[type=password],input[type=number],select,textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit}
-textarea{font-family:var(--mono);font-size:12px;min-height:90px;resize:vertical}
-label.row{display:flex;gap:8px;align-items:flex-start;margin:4px 0;font-size:13px}
-label.row small{color:var(--mute);display:block}
-.drop{border:2px dashed var(--line);border-radius:8px;padding:18px;text-align:center;color:var(--mute);cursor:pointer}
-.drop.over{border-color:var(--accent);color:var(--ink)}
-.files{margin:8px 0 0;padding:0;list-style:none;font-size:12px;max-height:130px;overflow:auto}
-.files li{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
-.badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;border:1px solid var(--line);background:var(--chip-bg);color:var(--ink);white-space:nowrap}
-.badge.party{color:var(--party);border-color:var(--party)}.badge.french{color:var(--french);border-color:var(--french)}
-.badge.regex{color:var(--regex);border-color:var(--regex)}.badge.ml{color:var(--ml);border-color:var(--ml)}
-.badge.none{color:var(--none)}.badge.ok{color:var(--good);border-color:var(--good)}.badge.warn{color:var(--warn);border-color:var(--warn)}.badge.bad{color:var(--bad);border-color:var(--bad)}
-table{border-collapse:collapse;width:100%;font-size:12.5px}
-th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--mute);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.4px}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+html{scroll-behavior:smooth}
+body{
+  margin:0;min-height:100vh;color:var(--ink);
+  background:
+    radial-gradient(1100px 560px at 8% -8%,var(--bg-glow-1),transparent 58%),
+    radial-gradient(900px 520px at 100% 0,var(--bg-glow-2),transparent 52%),
+    var(--bg);
+  font:14px/1.5 "Inter",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+button,input,select,textarea{font:inherit}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+::selection{background:var(--accent-soft)}
+h1,h2,h3{color:var(--ink)}
+
+/* ---------- header & navigation ---------- */
+.app-header{position:sticky;top:0;z-index:40;background:var(--header);backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25);border-bottom:1px solid var(--line)}
+.header-top{display:flex;align-items:center;gap:14px;padding:12px 24px 10px;flex-wrap:wrap;max-width:1480px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.brand-mark{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;display:grid;place-items:center;font-size:19px;font-weight:800;box-shadow:0 5px 14px rgba(79,70,229,.28);flex:none}
+.brand h1{font-size:15px;margin:0;letter-spacing:-.015em;line-height:1.25}
+.brand .sub{color:var(--mute);font-size:11.5px;display:block;margin-top:1px}
+#hdr-status{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border:1px solid var(--line);background:var(--panel);border-radius:999px;color:var(--mute);font-size:11.5px;line-height:1.4;box-shadow:var(--shadow-sm);max-width:100%}
+.header-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink-2);cursor:pointer;font-size:12.5px;font-weight:550;box-shadow:var(--shadow-sm);transition:border-color .15s,transform .15s,color .15s}
+.icon-btn:hover{border-color:var(--line-strong);color:var(--ink);transform:translateY(-1px)}
+.nav-wrap{max-width:1480px;margin:0 auto;padding:0 24px 11px}
+nav#tabs{display:inline-flex;gap:2px;padding:4px;background:var(--chip-bg);border:1px solid var(--line);border-radius:12px;max-width:100%;overflow-x:auto;scrollbar-width:none}
+nav#tabs::-webkit-scrollbar{display:none}
+nav#tabs button{appearance:none;border:0;background:transparent;color:var(--mute);padding:7px 12px;border-radius:9px;font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;transition:background .15s,color .15s,box-shadow .15s}
+nav#tabs button::before{content:attr(data-icon);font-size:12px;opacity:.8}
+nav#tabs button:hover{color:var(--ink)}
+nav#tabs button[aria-selected=true]{background:var(--panel);color:var(--ink);box-shadow:var(--shadow-sm);font-weight:650}
+
+main{max-width:1480px;margin:0 auto;padding:22px 24px 72px}
+
+/* ---------- surfaces ---------- */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:var(--shadow-sm)}
+.card h2{font-size:11.5px;margin:0 0 12px;text-transform:uppercase;letter-spacing:.075em;color:var(--mute);font-weight:700}
+.card h3{font-size:13.5px;margin:16px 0 7px;color:var(--ink);font-weight:650}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.card-head h2{margin:0}
+.note{color:var(--mute);font-size:12px;line-height:1.5}
 .mono{font-family:var(--mono);font-size:12px}
-.txt{white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-size:12.5px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;max-height:340px;overflow:auto}
-.chip{border-radius:4px;padding:0 4px;font-weight:600;border:1px solid currentColor;background:var(--chip-bg);cursor:default}
+.hidden{display:none!important}
+.grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:18px;align-items:start}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.stack{display:flex;flex-direction:column;min-width:0}
+@media (max-width:1000px){.grid,.two,.workspace-grid{grid-template-columns:1fr!important}}
+@media (max-width:640px){main{padding:16px 14px 60px}.header-top,.nav-wrap{padding-left:14px;padding-right:14px}.hero h2{font-size:22px}}
+
+/* ---------- banners ---------- */
+.banner{padding:10px 14px;border-radius:11px;margin-bottom:12px;font-size:12.5px;border:1px solid var(--line);background:var(--chip-bg);color:var(--ink-2)}
+.banner.mock{background:var(--warn-soft);color:var(--warn);border-color:var(--warn);font-weight:600}
+.banner.info{background:var(--accent-softer);border-color:var(--accent-soft);color:var(--ink-2)}
+.banner.err{background:var(--bad-soft);color:var(--bad);border-color:color-mix(in srgb,var(--bad) 35%,transparent)}
+
+/* ---------- controls ---------- */
+button.primary{background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;border:0;border-radius:10px;padding:9px 16px;font-weight:600;cursor:pointer;box-shadow:0 3px 9px rgba(79,70,229,.25);transition:transform .15s,filter .15s,box-shadow .15s;line-height:1.35}
+button.primary:hover:not(:disabled){filter:brightness(1.06);transform:translateY(-1px);box-shadow:0 5px 14px rgba(79,70,229,.30)}
+button.primary:active:not(:disabled){transform:translateY(0)}
+button.primary.lg{padding:11px 20px;border-radius:12px;font-size:13.5px}
+button.secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;padding:8px 13px;font-weight:550;cursor:pointer;box-shadow:var(--shadow-sm);transition:border-color .15s,transform .15s,background .15s;line-height:1.35}
+button.secondary:hover:not(:disabled){border-color:var(--accent);color:var(--accent);transform:translateY(-1px)}
+button:disabled{opacity:.48;cursor:not-allowed;transform:none!important;filter:none!important}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+input[type=text],input[type=password],input[type=number],select,textarea{width:100%;background:var(--field);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;padding:8px 11px;outline:none;transition:border-color .15s,box-shadow .15s;font-size:13px}
+input[type=text]:focus,input[type=password]:focus,input[type=number]:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+select{appearance:auto}
+textarea{font-family:var(--mono);font-size:12.5px;min-height:92px;resize:vertical;line-height:1.55}
+label.row{display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-size:12.5px;color:var(--ink-2);cursor:pointer}
+label.row small{color:var(--mute);display:block;line-height:1.45}
+label.row input[type=checkbox]{margin-top:2px;accent-color:var(--accent);width:15px;height:15px;flex:none}
+.field{display:block;margin:9px 0}
+.field>span{display:block;font-size:11.5px;font-weight:600;color:var(--mute);margin-bottom:4px;text-transform:uppercase;letter-spacing:.05em}
+
+/* ---------- unlock ---------- */
+#unlock{max-width:580px;margin:36px auto 24px;padding:28px;border-radius:20px;box-shadow:var(--shadow-lg);position:relative;overflow:hidden;border:1px solid var(--line)}
+#unlock::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:linear-gradient(90deg,var(--accent),var(--accent-2),#22d3ee)}
+#unlock h2{font-size:20px;text-transform:none;letter-spacing:-.02em;margin:0 0 8px;color:var(--ink);font-weight:700}
+#unlock .unlock-row{display:flex;gap:8px;max-width:520px;margin-top:14px}
+#unlock .unlock-row input{flex:1}
+
+/* ---------- workspace hero & layout ---------- */
+.hero{display:flex;justify-content:space-between;gap:18px;align-items:flex-end;margin:2px 0 18px;flex-wrap:wrap}
+.eyebrow{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:750;letter-spacing:.11em;text-transform:uppercase;color:var(--accent)}
+.hero h2{font-size:27px;line-height:1.15;letter-spacing:-.035em;margin:7px 0 7px;font-weight:750;color:var(--ink)}
+.hero p{margin:0;color:var(--mute);max-width:760px;font-size:13.5px;line-height:1.6}
+.hero-badges{display:flex;gap:7px;flex-wrap:wrap}
+.workspace-grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:18px;align-items:start}
+.workspace-main{min-width:0}
+.composer-card{border-radius:18px;padding:18px;background:linear-gradient(180deg,var(--panel),var(--panel-2));box-shadow:var(--shadow-md);border:1px solid var(--line)}
+#w-query{font-family:inherit;font-size:14.5px;line-height:1.55;min-height:94px;border-radius:12px;padding:13px 14px;background:var(--field)}
+.composer-foot{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-top:11px}
+.quick-prompts{display:flex;gap:6px;flex-wrap:wrap}
+.prompt-chip{border:1px solid var(--line);background:var(--chip-bg);color:var(--ink-2);border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.prompt-chip:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-softer)}
+.ctx-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.ctx-list li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);font-size:12px}
+.ctx-empty{padding:12px;border:1px dashed var(--line-strong);border-radius:11px;color:var(--mute);font-size:12.5px;background:var(--field)}
+.ctx-stats{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 2px}
+.egress{border:1px dashed var(--line-strong);border-radius:11px;background:var(--field);padding:10px;font-size:11.5px;color:var(--ink-2);max-height:320px;overflow:auto}
+.egress .q{font-size:12.5px;color:var(--ink);font-weight:600;margin-bottom:6px;white-space:pre-wrap;word-break:break-word}
+.egress summary{font-size:12px}
+.empty-state{text-align:center;padding:34px 22px;color:var(--mute)}
+.empty-state .big{font-size:24px;margin-bottom:8px}
+.empty-state b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+
+/* ---------- result cards ---------- */
+.ws-results{display:flex;flex-direction:column;gap:16px}
+.result-card{margin-bottom:0!important;padding:19px 20px!important;border-radius:16px}
+.origin-card{border-top:3px solid var(--line-strong)}
+.origin-card.local{border-top-color:var(--local)}
+.origin-card.linkup{border-top-color:var(--accent)}
+.result-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.result-title{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.result-title h2{margin:0;font-size:14px;text-transform:none;letter-spacing:-.01em;color:var(--ink);font-weight:700}
+.origin-dot{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px var(--accent-soft);flex:none}
+.origin-card.local .origin-dot{background:var(--local);box-shadow:0 0 0 4px var(--local-soft)}
+.ws-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.answer-text{font-size:14.5px;line-height:1.68;color:var(--ink)}
+.answer-text p{margin:0 0 9px}
+.answer-block{padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel-2);margin:10px 0}
+.structured-block{font-size:13px}
+.structured-block .row{display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.structured-block .row:last-child{border-bottom:0}
+.structured-block .k{color:var(--mute);min-width:110px;font-weight:600}
+.authority-chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}
+.auth-chip{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:var(--local-soft);border:1px solid color-mix(in srgb,var(--local) 35%,transparent);color:var(--local);font-size:11.5px;font-weight:600}
+.source-list{display:grid;gap:9px;margin-top:8px}
+.source-card{padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--panel-2);transition:border-color .15s}
+.source-card:hover{border-color:var(--line-strong)}
+.source-card .source-top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.source-card .source-index{font-family:var(--mono);font-size:11px;color:var(--mute);flex:none}
+.source-card .source-title{font-weight:650;font-size:13px;color:var(--ink)}
+.source-card .source-url{display:block;color:var(--accent);font-size:11.5px;word-break:break-all;margin:3px 0}
+.source-card .source-snippet{color:var(--ink-2);font-size:12.5px;line-height:1.55;margin:6px 0 0;white-space:pre-wrap;max-height:150px;overflow:auto}
+.source-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+.source-fetch{margin-top:8px}
+.kpi-row{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 10px}
+.mini-kpi{padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--field);font-size:11.5px;color:var(--mute)}
+.mini-kpi b{color:var(--ink);font-weight:650}
+
+/* ---------- badges & chips ---------- */
+.badge{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:650;border:1px solid var(--line);background:var(--chip-bg);color:var(--ink-2);white-space:nowrap;line-height:1.55;letter-spacing:.01em}
+.badge.ok{color:var(--good);border-color:color-mix(in srgb,var(--good) 32%,transparent);background:var(--good-soft)}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 32%,transparent);background:var(--warn-soft)}
+.badge.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 32%,transparent);background:var(--bad-soft)}
+.badge.party{color:var(--party);border-color:color-mix(in srgb,var(--party) 38%,transparent)}
+.badge.french{color:var(--french);border-color:color-mix(in srgb,var(--french) 38%,transparent)}
+.badge.regex{color:var(--regex);border-color:color-mix(in srgb,var(--regex) 38%,transparent)}
+.badge.ml{color:var(--ml);border-color:color-mix(in srgb,var(--ml) 38%,transparent)}
+.badge.none{color:var(--none)}
+.badge.live{color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent-2));border-color:transparent}
+.badge.local{color:var(--local);border-color:color-mix(in srgb,var(--local) 35%,transparent);background:var(--local-soft)}
+
+/* ---------- dossier ---------- */
+.drop{border:1.5px dashed var(--line-strong);border-radius:12px;padding:20px 16px;text-align:center;color:var(--mute);cursor:pointer;background:var(--field);transition:border-color .15s,background .15s,color .15s;font-size:13px}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-softer);color:var(--ink)}
+.files{margin:9px 0 0;padding:0;list-style:none;font-size:12px;max-height:140px;overflow:auto;display:flex;flex-direction:column;gap:3px}
+.files li{display:flex;justify-content:space-between;gap:8px;padding:4px 7px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2)}
+.txt{white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-size:12.5px;line-height:1.6;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:12px;max-height:360px;overflow:auto}
+.chip{border-radius:5px;padding:0 4px;font-weight:650;border:1px solid currentColor;background:var(--chip-bg);cursor:default;font-family:var(--mono);font-size:11.5px}
 .chip.party{color:var(--party)}.chip.french{color:var(--french)}.chip.regex{color:var(--regex)}.chip.ml{color:var(--ml)}.chip.none{color:var(--none)}
 .chip.review{border-style:dashed}
-.chip.orig{font-weight:500;color:var(--ink);background:transparent;border-style:solid}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media (max-width:900px){.two{grid-template-columns:1fr}}
-.steps{display:grid;gap:4px;font-size:12.5px}
-.step{display:grid;grid-template-columns:70px 64px 1fr;gap:8px;align-items:center}
-.bar{height:8px;border-radius:4px;background:var(--accent);min-width:2px}
+.chip.orig{font-weight:550;color:var(--ink);background:transparent;border-style:solid;font-family:inherit}
+.blur{filter:blur(5px);user-select:none}.reveal .blur{filter:none;user-select:auto}
+.legend{display:flex;gap:7px;flex-wrap:wrap;font-size:12px;margin:7px 0}
+.steps{display:grid;gap:5px;font-size:12px}
+.step{display:grid;grid-template-columns:92px 60px 1fr;gap:8px;align-items:center}
+.bar{height:8px;border-radius:5px;background:linear-gradient(90deg,var(--accent),var(--accent-2));min-width:2px}
 .bars{display:flex;align-items:flex-end;gap:3px;height:70px}
-.bars div{flex:1;background:var(--ml);border-radius:2px 2px 0 0;min-height:1px;position:relative}
+.bars div{flex:1;background:var(--ml);border-radius:3px 3px 0 0;min-height:1px;position:relative}
 .bars div span{position:absolute;top:-14px;left:0;right:0;text-align:center;font-size:10px;color:var(--mute)}
 .axis{display:flex;gap:3px;font-size:10px;color:var(--mute)}.axis span{flex:1;text-align:center}
-.hbar{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12.5px}
-.hbar .lab{width:215px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .track{flex:1;background:var(--chip-bg);border-radius:4px;height:12px}
-.hbar .fill{height:12px;border-radius:4px}.hbar .val{width:120px;flex:none;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
-.kpis{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-.kpi{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-width:110px}
-.kpi b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.kpi span{font-size:11px;color:var(--mute)}
-details{margin:6px 0}summary{cursor:pointer;font-weight:600}
-.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin:6px 0}
-.hidden{display:none!important}
-.blur{filter:blur(5px);user-select:none}.reveal .blur{filter:none;user-select:auto}
-.note{color:var(--mute);font-size:12px}
-pre.json{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;max-height:380px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-word}
-.bar-wrap{height:8px;border-radius:4px;background:var(--chip-bg);margin-top:8px;overflow:hidden}.bar-wrap .bar{height:8px}
-mark.cite{background:#ffe48a;color:#2b2100;border-radius:3px;padding:0 2px}
-@media (prefers-color-scheme:dark){mark.cite{background:#6b5410;color:#fff3c4}}
-sup.cn{font-weight:700;color:var(--accent);cursor:pointer;padding:0 1px}
-.hit{border:1px solid var(--line);border-radius:6px;padding:10px;margin:8px 0;background:var(--bg)}
-.hit .txt{max-height:220px;margin-top:6px}
-.lab-group{margin:8px 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--mute)}
-.lab-row{display:grid;grid-template-columns:1fr 86px;gap:8px;align-items:center;margin:2px 0;font-size:12.5px}
-.lab-row select{padding:2px 4px;font-size:12px}
+.bar-wrap{height:8px;border-radius:5px;background:var(--chip-bg);margin-top:8px;overflow:hidden}.bar-wrap .bar{height:8px;width:0;transition:width .2s}
+.hbar{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px}
+.hbar .lab{width:215px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .track{flex:1;background:var(--chip-bg);border-radius:5px;height:12px}
+.hbar .fill{height:12px;border-radius:5px}.hbar .val{width:120px;flex:none;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.kpis{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.kpi{background:var(--panel-2);border:1px solid var(--line);border-radius:11px;padding:10px 14px;min-width:118px}
+.kpi b{display:block;font-size:21px;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--ink)}.kpi span{font-size:11px;color:var(--mute)}
+
+/* ---------- tables & code ---------- */
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:650;font-size:10.5px;text-transform:uppercase;letter-spacing:.055em;background:transparent}
+tbody tr:hover td{background:var(--accent-softer)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+details{margin:8px 0}
+summary{cursor:pointer;font-weight:600;font-size:12.5px;color:var(--ink-2)}
+summary:hover{color:var(--accent)}
+pre.json{background:var(--code-bg);border:1px solid var(--line);border-radius:10px;padding:11px;max-height:380px;overflow:auto;font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;font-family:var(--mono);color:var(--ink-2);margin:8px 0}
+
+/* ---------- search results ---------- */
+mark.cite{background:#fff0b8;color:#3a2b00;border-radius:4px;padding:1px 3px;box-shadow:inset 0 -1px 0 #f2c94c}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) mark.cite{background:#5c4710;color:#fff3c4;box-shadow:none}}
+:root[data-theme=dark] mark.cite{background:#5c4710;color:#fff3c4;box-shadow:none}
+sup.cn{font-weight:750;color:var(--accent);cursor:pointer;padding:0 1px;font-size:10.5px}
+.hit{border:1px solid var(--line);border-radius:11px;padding:11px 12px;margin:9px 0;background:var(--panel-2)}
+.hit .txt{max-height:230px;margin-top:7px}
+.lab-group{margin:11px 0 3px;font-size:10.5px;font-weight:750;text-transform:uppercase;letter-spacing:.065em;color:var(--mute)}
+.lab-row{display:grid;grid-template-columns:1fr 96px;gap:8px;align-items:center;margin:3px 0;font-size:12.5px}
+.lab-row select{padding:4px 6px;font-size:12px}
+@media (max-width:640px){.hbar .lab{width:130px}.step{grid-template-columns:74px 54px 1fr}}
 </style>
+<script>
+(function(){try{var t=localStorage.getItem("lss-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(_){}})();
+</script>
 </head>
 <body>
-<header>
-  <h1>lexshield</h1>
-  <span class="sub" id="hdr-status">…</span>
-  <nav role="tablist" id="tabs">
-    <button role="tab" data-tab="dossier" aria-selected="true">Dossier</button>
-    <button role="tab" data-tab="search" aria-selected="false">Search</button>
-    <button role="tab" data-tab="vault" aria-selected="false">Vault</button>
-    <button role="tab" data-tab="cite" aria-selected="false">Citations</button>
-    <button role="tab" data-tab="lab" aria-selected="false">Research lab</button>
-  </nav>
+<header class="app-header">
+  <div class="header-top">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">✦</div>
+      <div>
+        <h1>Linkup SafeSearch</h1>
+        <span class="sub">Local-first legal research · RAG × Linkup</span>
+      </div>
+    </div>
+    <span id="hdr-status">…</span>
+    <div class="header-right">
+      <button class="icon-btn" id="theme-toggle" type="button" title="Toggle light or dark theme" aria-label="Toggle light or dark theme"><span id="theme-icon">◐</span><span>Theme</span></button>
+    </div>
+  </div>
+  <div class="nav-wrap">
+    <nav role="tablist" id="tabs">
+      <button role="tab" data-tab="workspace" data-icon="✦" aria-selected="true">Workspace</button>
+      <button role="tab" data-tab="dossier" data-icon="▤" aria-selected="false">Dossier</button>
+      <button role="tab" data-tab="search" data-icon="⌕" aria-selected="false">Search</button>
+      <button role="tab" data-tab="vault" data-icon="⚿" aria-selected="false">Vault</button>
+      <button role="tab" data-tab="cite" data-icon="§" aria-selected="false">Citations</button>
+      <button role="tab" data-tab="lab" data-icon="⚗" aria-selected="false">Research lab</button>
+    </nav>
+  </div>
 </header>
 <main>
   <div id="banners"></div>
   <div id="unlock" class="card hidden">
-    <h2>Unlock the vault</h2>
+    <span class="eyebrow">Encrypted on this machine</span>
+    <h2>Unlock your vault</h2>
     <p class="note">The vault maps every token back to the original value. It is encrypted with your passphrase (12 characters minimum) and stored on this machine only. The passphrase stays in this server's memory for the session; a new vault is created if none exists.</p>
-    <div style="display:flex;gap:8px;max-width:520px"><input type="password" id="pass" placeholder="passphrase" autocomplete="off"><button class="primary" id="unlock-btn">Unlock</button></div>
-    <div id="unlock-msg" class="note" style="margin-top:6px"></div>
+    <div class="unlock-row"><input type="password" id="pass" placeholder="Passphrase (12+ characters)" autocomplete="off"><button class="primary" id="unlock-btn">Unlock</button></div>
+    <div id="unlock-msg" class="note" style="margin-top:8px"></div>
   </div>
 
+  <!-- ===== Workspace: local RAG × live Linkup ===== -->
+  <section id="tab-workspace">
+    <div class="hero">
+      <div>
+        <span class="eyebrow">Local RAG × Live Linkup API</span>
+        <h2>Ask your dossier. Extend it with Linkup.</h2>
+        <p>Retrieve verified, re-read quotes from your pseudonymized documents, then send only a clean public question — optionally grounded with the authorities found locally — to the real Linkup API. Nothing identifying leaves the machine.</p>
+      </div>
+      <div class="hero-badges" id="w-badges"></div>
+    </div>
+    <div class="workspace-grid">
+      <aside class="stack">
+        <div class="card">
+          <div class="card-head"><h2>Safe dossier context</h2><span class="badge" id="w-index-badge">…</span></div>
+          <div id="w-context"></div>
+          <div class="btn-row">
+            <button class="primary" id="w-sample" disabled>Load sample dossier + index</button>
+            <button class="secondary" id="w-build" disabled>Build index</button>
+          </div>
+          <p class="note" id="w-ctx-msg" style="margin:8px 0 0">Load the synthetic sample dossier to try the full local RAG × Linkup flow.</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Linkup settings</h2><span class="badge live" id="w-key-badge">LIVE API</span></div>
+          <label class="field"><span>Search depth</span>
+            <select id="w-depth">
+              <option value="flash">flash — fastest</option>
+              <option value="fast">fast</option>
+              <option value="standard" selected>standard — balanced</option>
+              <option value="deep">deep — deepest</option>
+            </select>
+          </label>
+          <label class="field"><span>Output type</span>
+            <select id="w-output">
+              <option value="sourcedAnswer" selected>sourcedAnswer — cited answer</option>
+              <option value="searchResults">searchResults — ranked sources</option>
+              <option value="structured">structured — JSON schema</option>
+            </select>
+          </label>
+          <label class="row"><input type="checkbox" id="w-official"><span>Restrict Linkup to official legal domains</span></label>
+          <label class="row"><input type="checkbox" id="w-ground" checked><span>Ground Linkup with local public references<small>Appends the legal authorities extracted from the dossier to the public query.</small></span></label>
+          <label class="row"><input type="checkbox" id="w-verify"><span>Also verify local authorities<small>Extra Linkup calls, official domains only; up to 6 references.</small></span></label>
+          <label class="row"><input type="checkbox" id="w-reveal"><span>Show original values locally<small>Display only; originals are never sent to Linkup.</small></span></label>
+          <details>
+            <summary>Advanced</summary>
+            <label class="field"><span>Budget guard (USD)</span><input type="number" id="w-budget" value="0.50" min="0.01" step="0.05"></label>
+            <label class="field"><span>Linkup query override (public only)</span><textarea id="w-linkup-query" placeholder="Leave empty to reuse the question above"></textarea></label>
+            <label class="field"><span>Linkup API key (optional)</span><input type="password" id="w-key" placeholder="Uses LINKUP_API_KEY from .env" autocomplete="off"></label>
+          </details>
+          <p class="note" id="w-cost" style="margin:9px 0 0"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>What leaves this machine</h2><span class="badge" id="w-egress-badge">Egress preview</span></div>
+          <p class="note" style="margin-top:0">Only the public query below is sent to Linkup. No passage text, no <span class="mono">[TOKEN]</span>, no original value.</p>
+          <div id="w-egress" class="egress">The exact Linkup request will appear here after each call.</div>
+        </div>
+      </aside>
+      <div class="workspace-main">
+        <div class="card composer-card">
+          <div class="card-head"><h2>Combined research</h2><span class="badge" id="w-key-state">…</span></div>
+          <textarea id="w-query" placeholder="Ex. Que dit la jurisprudence sur la rupture brutale d'une relation commerciale établie ?"></textarea>
+          <div class="composer-foot">
+            <div class="quick-prompts">
+              <button class="prompt-chip" type="button" data-prompt="Que dit l'article 1240 du Code civil sur la responsabilité délictuelle ?">Article 1240</button>
+              <button class="prompt-chip" type="button" data-prompt="Conditions de la rupture brutale de relations commerciales établies (article L. 442-1 du code de commerce)">Rupture brutale</button>
+              <button class="prompt-chip" type="button" data-prompt="Quel est le délai pour notifier une violation de données personnelles à l'autorité de contrôle ?">RGPD · violation de données</button>
+            </div>
+            <button class="primary lg" id="w-go" disabled>Ask local + Linkup →</button>
+          </div>
+          <p class="note" id="w-msg" style="margin:9px 0 0"></p>
+        </div>
+        <div id="w-out" class="ws-results">
+          <div class="card empty-state">
+            <div class="big">✦</div>
+            <b>Your two-engine research workspace</b>
+            Local RAG finds exact, verified quotes in your pseudonymized dossier and extracts public legal references. Linkup researches the live web from that clean question. Load the sample dossier to start.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== Dossier ===== -->
-  <section id="tab-dossier">
+  <section id="tab-dossier" class="hidden">
     <div class="grid">
       <div>
         <div class="card">
@@ -276,7 +542,7 @@ sup.cn{font-weight:700;color:var(--accent);cursor:pointer;padding:0 1px}
 
 <script>
 "use strict";
-const TOKEN = "__LEXSHIELD_TOKEN__";
+const TOKEN = "__LINKUP_SAFESEARCH_TOKEN__";
 const SAMPLE_PARTIES = `__SAMPLE_PARTIES__`;
 
 // ---------------------------------------------------------------- helpers
@@ -297,7 +563,7 @@ function h(tag, props, ...kids) {
 }
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 async function api(path, opts = {}) {
-  const init = { method: opts.method || "GET", headers: { "X-Lexshield-Token": TOKEN } };
+  const init = { method: opts.method || "GET", headers: { "X-Linkup-SafeSearch-Token": TOKEN } };
   if (opts.json !== undefined) { init.method = "POST"; init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.json); }
   if (opts.body) { init.method = "POST"; init.body = opts.body; }
   const res = await fetch("/api" + path, init);
@@ -325,6 +591,22 @@ for (const b of document.querySelectorAll("#tabs button")) {
   });
 }
 
+// Light/dark theme: system default until the user picks one.
+const themeBtn = $("#theme-toggle");
+function currentTheme() {
+  const explicit = document.documentElement.dataset.theme;
+  if (explicit === "light" || explicit === "dark") return explicit;
+  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+function renderThemeIcon() { $("#theme-icon").textContent = currentTheme() === "dark" ? "☾" : "☀"; }
+themeBtn.addEventListener("click", () => {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("lss-theme", next); } catch (_) {}
+  renderThemeIcon();
+});
+renderThemeIcon();
+
 async function refreshStatus() {
   const s = await api("/status");
   state.status = s;
@@ -340,6 +622,7 @@ async function refreshStatus() {
   if (!s.detector) $("#l-ml").checked = false;
   $("#french-labels").textContent = s.layers.french_patterns.join(", ");
   renderSearchStatus(s);
+  renderWorkspaceStatus(s);
   return s;
 }
 
@@ -427,6 +710,7 @@ async function runIngest(sample) {
   const btns = [$("#run"), $("#run-sample")];
   btns.forEach(b => b.disabled = true);
   $("#run-msg").textContent = "Working… extraction, detection, pseudonymization";
+  let ok = false;
   try {
     const layers = readLayers();
     let res;
@@ -444,8 +728,10 @@ async function runIngest(sample) {
     renderResults(res, sample);
     $("#run-msg").textContent = `${res.documents.length} document(s) processed, ${res.failures.length} failed. Layers on: ${res.layers_on}.`;
     await refreshStatus();
+    ok = true;
   } catch (e) { $("#run-msg").textContent = ""; showError(e.message); }
   finally { btns[0].disabled = !(state.status && state.status.unlocked) || state.files.length === 0; btns[1].disabled = !(state.status && state.status.unlocked); }
+  return ok;
 }
 $("#run").addEventListener("click", () => runIngest(false));
 $("#run-sample").addEventListener("click", () => runIngest(true));
@@ -669,7 +955,7 @@ function renderCite(r) {
   const out = clear($("#c-out"));
   if (!r.citations.length) { out.append(h("p", { class: "note" }, "No legal citation found in this text.")); return; }
   if (r.requests) {
-    out.append(h("p", { class: "note" }, `${r.requests.length} request(s) would be sent. Nothing was sent.`), r.requests.map(q => h("details", {}, h("summary", {}, q.citation.text), h("pre", { class: "json" }, JSON.stringify(q.request, null, 2)))));
+    out.append(h("p", { class: "note" }, `${r.requests.length} request(s) would be sent. Nothing was sent.`), ...r.requests.map(q => h("details", {}, h("summary", {}, q.citation.text), h("pre", { class: "json" }, JSON.stringify(q.request, null, 2)))));
     return;
   }
   const cls = { verified: "ok", unverifiable: "warn", not_found: "bad", error: "bad" };
@@ -697,7 +983,7 @@ function renderSearchStatus(s) {
   if (!s) return;
   const e = s.embedder, c = s.corpus;
   const box = clear($("#s-embedder"));
-  const kindBadge = e.kind === "concepts-test-double" ? h("span", { class: "badge bad" }, "TEST DOUBLE") : e.kind === "xberg" ? h("span", { class: "badge ok" }, "model") : h("span", { class: "badge warn" }, "offline fallback");
+  const kindBadge = e.kind === "concepts-test-double" ? h("span", { class: "badge bad" }, "TEST DOUBLE") : e.kind === "candle" ? h("span", { class: "badge ok" }, "model") : h("span", { class: "badge warn" }, "offline fallback");
   box.append(h("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" }, kindBadge, h("span", { class: "mono" }, e.model), h("span", { class: "badge" }, e.dims ? e.dims + " dims" : "dims: from model"),
     h("span", { class: "badge " + (e.multilingual ? "ok" : "warn") }, e.multilingual ? "multilingual" : "not multilingual"), h("span", { class: "badge " + (e.semantic ? "ok" : "warn") }, e.semantic ? "semantic" : "spelling only")),
     h("p", { class: "note" }, e.note));
@@ -712,20 +998,25 @@ function renderSearchStatus(s) {
   $("#s-go").disabled = !s.unlocked;
   const sel = $("#s-answer");
   if (s.llm && ![...sel.options].some(o => o.value === "llm")) sel.append(h("option", { value: "llm" }, "LLM synthesis (verified quotes)"));
-  $("#s-llm-note").textContent = s.llm ? `LLM synthesis sends the top sanitized passages (tokens, never originals) to ${s.llm.endpoint} (${s.llm.model}), only when you pick it. Each quote it returns is re-checked against the corpus.` : "LLM synthesis is off: set LEXSHIELD_LLM_KEY before starting the server to enable it (optional; the extractive answer needs no model).";
+  $("#s-llm-note").textContent = s.llm ? `LLM synthesis sends the top sanitized passages (tokens, never originals) to ${s.llm.endpoint} (${s.llm.model}), only when you pick it. Each quote it returns is re-checked against the corpus.` : "LLM synthesis is off: set NVIDIA_API_KEY or LINKUP_SAFESEARCH_LLM_KEY before starting the server to enable it (optional; the extractive answer needs no model).";
 }
-$("#s-build").addEventListener("click", async () => {
-  sstate.busy = true; renderSearchStatus(state.status);
+async function buildIndex() {
+  if (sstate.busy) return false;
+  sstate.busy = true; renderSearchStatus(state.status); renderWorkspaceStatus(state.status);
   const wrap = $("#s-prog"), bar = $("#s-prog-bar"); wrap.classList.remove("hidden"); bar.style.width = "2%";
+  let ok = false;
   try {
     const { id } = await api("/index", { json: {} });
     const j = await pollJob(id, j => { $("#s-msg").textContent = `Embedding ${j.done}/${j.total} chunks…`; bar.style.width = (j.total ? Math.max(2, (j.done / j.total) * 100) : 2) + "%"; });
     if (j.status === "failed") throw new Error(j.error || "indexing failed");
+    ok = true;
   } catch (e) { showError(e.message); }
   sstate.busy = false; wrap.classList.add("hidden");
   await refreshStatus();
-});
-$("#s-sample").addEventListener("click", async () => { await runIngest(true); $("#s-build").click(); });
+  return ok;
+}
+$("#s-build").addEventListener("click", () => { buildIndex(); });
+$("#s-sample").addEventListener("click", async () => { if (await runIngest(true)) await buildIndex(); });
 $("#s-clear").addEventListener("click", async () => { try { await api("/corpus/clear", { json: {} }); await refreshStatus(); clear($("#s-out")); } catch (e) { showError(e.message); } });
 
 function citeSup(n, cites) { const c = cites.find(x => x.n === n); return h("sup", { class: "cn", title: c ? `${c.source} · chars ${c.start}–${c.end}` : "" }, `[${n}]`); }
@@ -889,11 +1180,293 @@ $("#e-go").addEventListener("click", async () => {
   } catch (e) { out.append(h("div", { class: "banner err" }, e.message)); }
 });
 
+// ---------------------------------------------------------------- workspace: local RAG × live Linkup
+const wstate = { busy: false };
+function linkupKey() {
+  return [($("#w-key") && $("#w-key").value) || "", ($("#x-key") && $("#x-key").value) || "", ($("#c-key") && $("#c-key").value) || ""].map(s => s.trim()).find(Boolean) || "";
+}
+function hostOf(url) { try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return url; } }
+function safeHref(url) { try { const u = new URL(url); return u.protocol === "https:" || u.protocol === "http:" ? u.href : "#"; } catch (_) { return "#"; } }
+
+function renderWorkspaceStatus(s) {
+  if (!s) return;
+  const e = s.embedder, c = s.corpus, ix = c.index;
+  const badges = clear($("#w-badges"));
+  badges.append(
+    h("span", { class: "badge " + (s.detector ? "ok" : "warn") }, s.detector ? "ML · " + s.detector : "ML detector not loaded"),
+    h("span", { class: "badge " + (e.kind === "candle" && e.semantic ? "ok" : "warn") }, e.kind === "candle" ? `Embeddings · ${e.model}` : `Embedder · ${e.kind}`),
+    h("span", { class: "badge " + (s.mock_linkup ? "warn" : "live") }, s.mock_linkup ? "MOCK Linkup" : "Live Linkup API")
+  );
+  const keyOk = s.linkup_key_configured;
+  const keyBadge = $("#w-key-badge");
+  keyBadge.className = "badge " + (s.mock_linkup ? "warn" : "live");
+  keyBadge.textContent = s.mock_linkup ? "MOCK API" : "LIVE API";
+  const keyState = $("#w-key-state");
+  keyState.className = "badge " + (keyOk || s.mock_linkup ? "ok" : "warn");
+  keyState.textContent = s.mock_linkup ? "Mock key in use" : keyOk ? "Key configured · .env" : "Paste a Linkup key or set LINKUP_API_KEY";
+
+  const ctx = clear($("#w-context"));
+  if (!s.unlocked) {
+    ctx.append(h("div", { class: "ctx-empty" }, "Unlock the vault to load a dossier. Your passphrase stays only in this server's memory."));
+  } else if (!c.docs.length) {
+    ctx.append(h("div", { class: "ctx-empty" }, "No sanitized documents yet. Load the sample dossier, or pseudonymize your own files in the Dossier tab."));
+  } else {
+    ctx.append(h("div", { class: "ctx-stats" },
+      h("span", { class: "badge" }, c.docs.length + " document" + (c.docs.length > 1 ? "s" : "")),
+      ix ? h("span", { class: "badge ok" }, ix.chunks + " chunks") : h("span", { class: "badge warn" }, "not indexed"),
+      ix && ix.dense ? h("span", { class: "badge local" }, "dense + BM25") : null));
+    const ul = h("ul", { class: "ctx-list" });
+    for (const d of c.docs.slice(0, 6)) ul.append(h("li", {}, h("span", {}, h("span", { class: "mono note" }, d.id + " "), d.source), h("span", { class: "note" }, d.chars + " chars")));
+    if (c.docs.length > 6) ul.append(h("li", { class: "note" }, `+ ${c.docs.length - 6} more`));
+    ctx.append(ul);
+  }
+  const ib = $("#w-index-badge");
+  if (ix && ix.stale) { ib.className = "badge warn"; ib.textContent = "Index stale"; }
+  else if (ix && ix.dense) { ib.className = "badge ok"; ib.textContent = "Index ready"; }
+  else if (ix) { ib.className = "badge warn"; ib.textContent = "Lexical only"; }
+  else { ib.className = "badge"; ib.textContent = "No index"; }
+
+  $("#w-sample").disabled = !s.unlocked || wstate.busy || sstate.busy;
+  $("#w-build").disabled = !s.unlocked || !c.docs.length || wstate.busy || sstate.busy;
+  $("#w-go").disabled = !s.unlocked || !ix || wstate.busy;
+  if (!wstate.busy) {
+    $("#w-ctx-msg").textContent = !s.unlocked ? "Unlock the vault first."
+      : !c.docs.length ? "Load the synthetic sample dossier (7 files) to try the full local RAG × Linkup flow."
+      : !ix ? "Corpus ready. Build the index to start asking questions."
+      : ix.stale ? "The corpus changed since the index was built — rebuild it before asking."
+      : !ix.dense ? "Index built keyword-only (" + (ix.dense_error || "embeddings unavailable") + ")."
+      : `Ready: ${ix.chunks} chunks indexed in ${fmtMs(ix.build_ms)} with ${ix.embedder.model}.`;
+  }
+  wUpdateCost();
+}
+
+function wUpdateCost() {
+  const depth = $("#w-depth").value, out = $("#w-output").value;
+  const answer = out !== "searchResults";
+  const cost = depth === "deep" ? (answer ? 0.055 : 0.05) : (answer ? 0.006 : 0.005);
+  const verify = $("#w-verify").checked ? " · authority verification adds up to ~$0.036 (6 refs × official /search)" : "";
+  const budget = parseFloat($("#w-budget").value);
+  const guard = budget > 0 ? ` Budget guard: $${budget.toFixed(2)}.` : "";
+  const mock = state.status && state.status.mock_linkup ? " Mock mode: nothing is billed." : "";
+  $("#w-cost").textContent = `Estimated Linkup cost: ~${fmtUsd(cost)} per question${verify}.${guard}${mock} Estimates use the published price table, not billing data.`;
+}
+
+async function wLoadSample() {
+  if (wstate.busy || !state.status || !state.status.unlocked) return;
+  wstate.busy = true; renderWorkspaceStatus(state.status);
+  $("#w-msg").textContent = "Pseudonymizing the sample dossier with the real detectors…";
+  try {
+    const ok = await runIngest(true);
+    if (ok) {
+      $("#w-msg").textContent = "Building the dense + keyword index on sanitized text…";
+      const indexed = await buildIndex();
+      if (indexed) $("#w-msg").textContent = "Sample dossier indexed. Ask a question to run local RAG and the live Linkup API together.";
+    }
+  } finally {
+    wstate.busy = false; renderWorkspaceStatus(state.status);
+  }
+}
+async function wBuild() {
+  if (wstate.busy || sstate.busy) return;
+  wstate.busy = true; renderWorkspaceStatus(state.status);
+  $("#w-msg").textContent = "Building the index on sanitized text…";
+  try {
+    if (await buildIndex()) $("#w-msg").textContent = "Index ready. Ask a question to run local RAG and the live Linkup API together.";
+  } finally {
+    wstate.busy = false; renderWorkspaceStatus(state.status);
+  }
+}
+
+function renderLocalCard(r) {
+  const local = r.local, a = local.answer, cites = a.citations || [];
+  const meta = h("div", { class: "ws-meta" },
+    h("span", { class: "badge local" }, "on-device"),
+    h("span", { class: "badge" }, `${local.embedder.kind === "candle" ? local.embedder.model : local.embedder.kind} · ${local.embedder.dims || "?"}d`),
+    h("span", { class: "badge" }, fmtMs(local.search_ms)),
+    h("span", { class: "badge" }, `${local.results.length} passage${local.results.length === 1 ? "" : "s"}`));
+  const body = [];
+  if (r.stale) body.push(h("div", { class: "banner info" }, "The corpus changed since the index was built: rebuild it to include the new documents."));
+  if (local.dense_error) body.push(h("div", { class: "banner err" }, "Embeddings are unavailable, so only keyword search ran: " + local.dense_error));
+  if (local.query_pseudonymized !== r.query) body.push(h("p", { class: "note" }, "Retrieved as ", h("span", { class: "mono" }, local.query_pseudonymized), " — real names were replaced by vault tokens before matching."));
+  body.push(h("div", { class: "answer-block answer-text" },
+    a.sentences.length
+      ? a.sentences.map(s => h("p", {}, s.text, " ", citeSup(s.citation, cites)))
+      : h("span", { class: "note" }, "No passage matched. Nothing is invented: the local answer stays empty.")));
+  body.push(h("p", { class: "note" }, (a.note || "") + "."));
+  if ((r.authorities || []).length) {
+    body.push(h("div", { class: "note", style: "margin-top:10px;font-weight:600;color:var(--ink-2)" }, "Public legal references found locally"));
+    body.push(h("div", { class: "authority-chips" }, r.authorities.map(t => h("span", { class: "auth-chip" }, t))));
+  }
+  if (cites.length) body.push(h("details", { open: true }, h("summary", {}, `Verified citations (${cites.length})`), citationTable(cites)));
+  if (local.results.length) {
+    const maxScore = Math.max(1e-9, ...local.results.map(x => x.score));
+    body.push(h("details", {}, h("summary", {}, `Evidence passages (${local.results.length})`),
+      local.results.map((x, i) => h("div", { class: "hit" },
+        h("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
+          h("b", {}, `#${i + 1} ${x.source}`), h("span", { class: "mono note" }, x.doc_id),
+          h("span", { class: "badge " + (x.lexical_rank ? "ok" : "none") }, x.lexical_rank ? `keyword #${x.lexical_rank}` : "keyword: no match"),
+          x.semantic_rank ? h("span", { class: "badge " + (local.embedder.semantic ? "ok" : "warn") }, `${local.embedder.semantic ? "semantic" : "spelling"} #${x.semantic_rank} · cos ${x.semantic_score.toFixed(2)}`) : null,
+          h("span", { class: "note", style: "margin-left:auto" }, "fused " + (x.score / maxScore * 100).toFixed(0) + "%")),
+        h("div", { class: "txt" }, x.segments.map(sg => sg.cite ? h("mark", { class: "cite", title: "cited as [" + sg.cite + "]" }, sg.text, h("sup", { class: "cn" }, "[" + sg.cite + "]")) : sg.text))))));
+  }
+  return h("div", { class: "card result-card origin-card local" },
+    h("div", { class: "result-head" },
+      h("div", { class: "result-title" }, h("span", { class: "origin-dot" }), h("h2", {}, "Local RAG · safe dossier"), h("span", { class: "badge local" }, "re-read quotes")),
+      meta),
+    ...body);
+}
+
+function structuredView(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return h("div", { class: "structured-block" }, Object.entries(value).map(([k, v]) => h("div", { class: "row" },
+      h("span", { class: "k" }, k),
+      h("span", { style: "flex:1;min-width:0;white-space:pre-wrap;word-break:break-word" }, typeof v === "string" ? v : JSON.stringify(v, null, 2)))));
+  }
+  return h("pre", { class: "json" }, JSON.stringify(value, null, 2));
+}
+
+function renderLinkupCard(r, outputType) {
+  const linkup = r.linkup;
+  const header = h("div", { class: "result-head" },
+    h("div", { class: "result-title" },
+      h("span", { class: "origin-dot" }),
+      h("h2", {}, "Linkup · live web research"),
+      h("span", { class: "badge " + (linkup.mock ? "warn" : "live") }, linkup.mock ? "MOCK" : "LIVE API")),
+    h("div", { class: "ws-meta" },
+      linkup.ok ? h("span", { class: "badge ok" }, `HTTP ${linkup.status}`) : null,
+      linkup.ok ? h("span", { class: "badge" }, fmtMs(linkup.latency_ms)) : null,
+      linkup.ok ? h("span", { class: "badge" }, `${linkup.attempts} attempt${linkup.attempts === 1 ? "" : "s"}`) : null,
+      linkup.est_cost_usd != null ? h("span", { class: "badge" }, "~" + fmtUsd(linkup.total_est_cost_usd ?? linkup.est_cost_usd)) : null));
+
+  const body = [];
+  if (!linkup.ok) {
+    body.push(h("div", { class: "banner " + (linkup.egress_blocked ? "err" : "info") },
+      linkup.egress_blocked ? "Egress guard · Linkup call blocked: " : "Linkup call did not complete: ",
+      linkup.error || "unknown error"));
+    if (linkup.query) body.push(h("div", { class: "egress" }, h("div", { class: "q" }, linkup.query)));
+    if (linkup.sent) body.push(h("details", {}, h("summary", {}, "Request that was prepared"), h("pre", { class: "json" }, JSON.stringify(linkup.sent, null, 2))));
+  } else {
+    if (linkup.query) body.push(h("div", { class: "note", style: "margin-bottom:8px" }, "Public query sent: ", h("span", { class: "mono", style: "color:var(--ink-2)" }, linkup.query.split("\n").join(" · "))));
+    if (outputType === "searchResults") {
+      body.push(h("p", { class: "note" }, `${(linkup.sources || []).length} source${(linkup.sources || []).length === 1 ? "" : "s"} ranked by Linkup.`));
+      if (!(linkup.sources || []).length && linkup.answer) body.push(h("div", { class: "answer-block answer-text" }, h("p", {}, linkup.answer)));
+    } else {
+      let parsed = null;
+      if (outputType === "structured") { try { parsed = JSON.parse(linkup.answer); } catch (_) {} }
+      body.push(h("div", { class: "answer-block" }, parsed != null ? structuredView(parsed) : h("div", { class: "answer-text" }, String(linkup.answer || "").split(/\n{2,}/).filter(Boolean).map(p => h("p", {}, p)))));
+    }
+    const sources = linkup.sources || [];
+    if (sources.length) {
+      const list = h("div", { class: "source-list" });
+      sources.forEach((s, i) => {
+        const fetchBox = h("div", { class: "source-fetch" });
+        const fetchBtn = h("button", { class: "secondary", type: "button", onclick: async () => {
+          fetchBtn.disabled = true; fetchBox.textContent = "";
+          const status = h("p", { class: "note" }, "Fetching page through Linkup /fetch…");
+          fetchBox.append(status);
+          try {
+            const res = await api("/linkup/call", { json: { op: "fetch", body: { url: s.url, mode: "standard" }, linkup_api_key: linkupKey() } });
+            const content = res.body && (res.body.markdown || res.body.content);
+            clear(fetchBox).append(
+              h("p", { class: "note" }, `HTTP ${res.status} · ${fmtMs(res.latency_ms)} · ~${fmtUsd(res.est_cost_usd)}${res.mock ? " · MOCK" : ""}`),
+              typeof content === "string" && content.trim()
+                ? h("pre", { class: "json", style: "max-height:260px" }, content.slice(0, 12000))
+                : h("pre", { class: "json", style: "max-height:260px" }, JSON.stringify(res.body, null, 2)));
+          } catch (e) {
+            clear(fetchBox).append(h("div", { class: "banner err" }, e.message));
+          }
+          fetchBtn.disabled = false;
+        } }, "Fetch page");
+        list.append(h("div", { class: "source-card" },
+          h("div", { class: "source-top" }, h("span", { class: "source-index" }, `[${i + 1}]`), h("span", { class: "source-title" }, s.title || hostOf(s.url))),
+          h("a", { class: "source-url", href: safeHref(s.url), target: "_blank", rel: "noopener noreferrer" }, s.url),
+          s.snippet ? h("div", { class: "source-snippet" }, s.snippet) : null,
+          h("div", { class: "source-actions" }, fetchBtn), fetchBox));
+      });
+      body.push(h("h3", {}, `Sources · ${sources.length}`), list);
+    }
+    const ver = Array.isArray(linkup.verification) ? linkup.verification : [];
+    if (ver.length) {
+      const cls = { verified: "ok", unverifiable: "warn", not_found: "bad", error: "bad" };
+      body.push(h("h3", {}, "Authority verification · official domains only"),
+        h("table", {}, h("thead", {}, h("tr", {}, ["verdict", "authority", "status", "official source / evidence"].map(t => h("th", {}, t)))),
+          h("tbody", {}, ver.map(x => h("tr", {}, h("td", {}, h("span", { class: "badge " + (cls[x.verdict] || "") }, x.verdict)), h("td", {}, x.citation.text), h("td", {}, x.status || ""), h("td", { class: "mono", style: "word-break:break-word" }, x.official_url || x.evidence || ""))))));
+    }
+    if (linkup.verification_error) body.push(h("div", { class: "banner err" }, "Authority verification failed: " + linkup.verification_error));
+    body.push(h("details", {}, h("summary", {}, "Raw Linkup response"), h("pre", { class: "json" }, JSON.stringify(linkup.raw, null, 2))));
+  }
+  return h("div", { class: "card result-card origin-card linkup" }, header, ...body);
+}
+
+function renderWorkspaceResult(r, payload) {
+  const out = clear($("#w-out"));
+  out.append(renderLocalCard(r), renderLinkupCard(r, payload.output_type));
+  const egress = clear($("#w-egress")), badge = $("#w-egress-badge");
+  const linkup = r.linkup;
+  if (linkup.sent) {
+    badge.className = "badge ok"; badge.textContent = "Sent to Linkup";
+    egress.append(
+      h("div", { class: "q" }, linkup.sent.body.q || linkup.query || ""),
+      h("div", { class: "note mono" }, `${linkup.sent.method} ${linkup.sent.endpoint}`),
+      h("details", {}, h("summary", {}, "Exact JSON request"), h("pre", { class: "json" }, JSON.stringify(linkup.sent.body, null, 2))));
+  } else if (linkup.egress_blocked) {
+    badge.className = "badge bad"; badge.textContent = "Blocked by guard";
+    egress.append(h("div", { class: "q" }, "Nothing was sent to Linkup."), h("p", { class: "note" }, linkup.error || "The egress guard refused the request."));
+  } else {
+    badge.className = "badge warn"; badge.textContent = "Not sent";
+    egress.append(h("p", { class: "note" }, linkup.error || "No Linkup request was made."));
+  }
+}
+
+async function runWorkspace() {
+  const q = $("#w-query").value.trim();
+  if (!q || wstate.busy) return;
+  if (!state.status || !state.status.unlocked) { showError("Unlock the vault first."); return; }
+  wstate.busy = true; renderWorkspaceStatus(state.status);
+  $("#w-msg").textContent = "Retrieving sanitized passages locally, then querying the Linkup API…";
+  const out = clear($("#w-out"));
+  out.append(h("div", { class: "card empty-state" },
+    h("div", { class: "big" }, "✦"),
+    h("b", {}, "Local RAG + Linkup are working…"),
+    "Building a verified local answer first, then sending only the guarded public query to Linkup."));
+  const payload = {
+    query: q, k: 6, mode: "hybrid",
+    depth: $("#w-depth").value, output_type: $("#w-output").value,
+    official_only: $("#w-official").checked, ground_query: $("#w-ground").checked,
+    verify_authorities: $("#w-verify").checked, reveal: $("#w-reveal").checked,
+    budget_usd: parseFloat($("#w-budget").value) || null,
+    linkup_query: $("#w-linkup-query").value.trim() || null,
+    linkup_api_key: linkupKey(),
+  };
+  try {
+    const r = await api("/ask", { json: payload });
+    renderWorkspaceResult(r, payload);
+    $("#w-msg").textContent = `Local RAG: ${r.local.answer.sentences.length} verified quote(s) · Linkup: ${r.linkup.ok ? "answered" : r.linkup.egress_blocked ? "blocked by egress guard" : "error"}`;
+  } catch (e) {
+    clear($("#w-out")).append(h("div", { class: "card empty-state" }, h("b", {}, "Could not complete the combined request"), e.message));
+    $("#w-msg").textContent = ""; showError(e.message);
+  } finally {
+    wstate.busy = false; renderWorkspaceStatus(state.status);
+  }
+}
+
+$("#w-go").addEventListener("click", runWorkspace);
+$("#w-sample").addEventListener("click", wLoadSample);
+$("#w-build").addEventListener("click", wBuild);
+$("#w-query").addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); runWorkspace(); } });
+for (const id of ["#w-depth", "#w-output", "#w-verify", "#w-budget"]) {
+  $(id).addEventListener("input", wUpdateCost);
+  $(id).addEventListener("change", wUpdateCost);
+}
+for (const chip of document.querySelectorAll("[data-prompt]")) {
+  chip.addEventListener("click", () => { $("#w-query").value = chip.dataset.prompt; $("#w-query").focus(); });
+}
+
 // ---------------------------------------------------------------- start
 (async () => {
   try {
     const s = await refreshStatus();
-    buildLayerUi(s); buildLabelUi(s); syncOp(); updateEstimate();
+    buildLayerUi(s); buildLabelUi(s); syncOp(); updateEstimate(); wUpdateCost();
     if (!$("#terms").value) $("#terms").placeholder = "PERSON=Jean Dupont\nORG=ACME Logistique";
   } catch (e) { showError(e.message); }
 })();

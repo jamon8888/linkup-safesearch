@@ -11,7 +11,9 @@ use regex::{Captures, Regex};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
-use xberg::text::redaction::{RehydrationMap, SubjectMatch, decrypt_map, encrypt_map, find_subject, forget_subject};
+use xberg::text::redaction::{
+    RehydrationMap, SubjectMatch, decrypt_map, encrypt_map, find_subject, forget_subject,
+};
 
 /// Matches any `[CATEGORY_N]` token.
 pub static TOKEN_RE: LazyLock<Regex> =
@@ -80,7 +82,9 @@ impl Vault {
                 // An empty original is a tombstone (forgotten subject): keep it so the number is
                 // never handed out again, but never index it.
                 if !original.is_empty() {
-                    vault.index.insert((category, original.clone()), token.clone());
+                    vault
+                        .index
+                        .insert((category, original.clone()), token.clone());
                 }
             }
             vault.entries.insert(token, original);
@@ -89,7 +93,10 @@ impl Vault {
     }
 
     pub fn to_map(&self) -> RehydrationMap {
-        self.entries.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        self.entries
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     /// Open an encrypted vault, or start an empty one if the file does not exist yet.
@@ -97,7 +104,8 @@ impl Vault {
         if !path.exists() {
             return Ok(Self::new());
         }
-        let blob = std::fs::read(path).with_context(|| format!("reading vault {}", path.display()))?;
+        let blob =
+            std::fs::read(path).with_context(|| format!("reading vault {}", path.display()))?;
         let map = decrypt_map(&blob, passphrase).map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(Self::from_map(map))
     }
@@ -152,18 +160,29 @@ impl Vault {
         }
         TOKEN_RE
             .replace_all(text, |caps: &Captures| {
-                translate.get(&caps[0]).cloned().unwrap_or_else(|| caps[0].to_string())
+                translate
+                    .get(&caps[0])
+                    .cloned()
+                    .unwrap_or_else(|| caps[0].to_string())
             })
             .into_owned()
     }
 
-
     /// Replace every known original (case-insensitive, longest first) with its token, so a query
     /// typed with real names can be searched in the pseudonymized corpus.
     pub fn pseudonymize(&self, text: &str) -> String {
-        let mut pairs: Vec<(&String, &String)> =
-            self.entries.iter().filter(|(_, o)| o.chars().count() >= 3).map(|(t, o)| (o, t)).collect();
-        pairs.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()).then(a.1.cmp(b.1)));
+        let mut pairs: Vec<(&String, &String)> = self
+            .entries
+            .iter()
+            .filter(|(_, o)| o.chars().count() >= 3)
+            .map(|(t, o)| (o, t))
+            .collect();
+        pairs.sort_by(|a, b| {
+            b.0.chars()
+                .count()
+                .cmp(&a.0.chars().count())
+                .then(a.1.cmp(b.1))
+        });
         if pairs.is_empty() {
             return text.to_string();
         }
@@ -185,7 +204,14 @@ impl Vault {
             alts.push(alt);
         }
         match Regex::new(&format!("(?i){}", alts.join("|"))) {
-            Ok(re) => re.replace_all(text, |c: &Captures| by_lower.get(&c[0].to_lowercase()).cloned().unwrap_or_else(|| c[0].to_string())).into_owned(),
+            Ok(re) => re
+                .replace_all(text, |c: &Captures| {
+                    by_lower
+                        .get(&c[0].to_lowercase())
+                        .cloned()
+                        .unwrap_or_else(|| c[0].to_string())
+                })
+                .into_owned(),
             Err(_) => text.to_string(),
         }
     }
@@ -199,16 +225,18 @@ impl Vault {
     pub fn rehydrate(&self, text: &str) -> (String, RehydrateStats) {
         let mut stats = RehydrateStats::default();
         let out = TOKEN_RE
-            .replace_all(text, |caps: &Captures| match self.entries.get(&caps[0]).filter(|o| !o.is_empty()) {
-                Some(original) => {
-                    stats.restored += 1;
-                    original.clone()
-                }
-                None => {
-                    if !stats.unknown_tokens.contains(&caps[0].to_string()) {
-                        stats.unknown_tokens.push(caps[0].to_string());
+            .replace_all(text, |caps: &Captures| {
+                match self.entries.get(&caps[0]).filter(|o| !o.is_empty()) {
+                    Some(original) => {
+                        stats.restored += 1;
+                        original.clone()
                     }
-                    caps[0].to_string()
+                    None => {
+                        if !stats.unknown_tokens.contains(&caps[0].to_string()) {
+                            stats.unknown_tokens.push(caps[0].to_string());
+                        }
+                        caps[0].to_string()
+                    }
                 }
             })
             .into_owned();
@@ -221,16 +249,32 @@ impl Vault {
         let mut last = 0;
         for m in TOKEN_RE.find_iter(text) {
             if m.start() > last {
-                out.push(Segment { text: text[last..m.start()].to_string(), token: None, restored: false });
+                out.push(Segment {
+                    text: text[last..m.start()].to_string(),
+                    token: None,
+                    restored: false,
+                });
             }
             match self.entries.get(m.as_str()).filter(|o| !o.is_empty()) {
-                Some(original) => out.push(Segment { text: original.clone(), token: Some(m.as_str().to_string()), restored: true }),
-                None => out.push(Segment { text: m.as_str().to_string(), token: Some(m.as_str().to_string()), restored: false }),
+                Some(original) => out.push(Segment {
+                    text: original.clone(),
+                    token: Some(m.as_str().to_string()),
+                    restored: true,
+                }),
+                None => out.push(Segment {
+                    text: m.as_str().to_string(),
+                    token: Some(m.as_str().to_string()),
+                    restored: false,
+                }),
             }
             last = m.end();
         }
         if last < text.len() {
-            out.push(Segment { text: text[last..].to_string(), token: None, restored: false });
+            out.push(Segment {
+                text: text[last..].to_string(),
+                token: None,
+                restored: false,
+            });
         }
         out
     }
@@ -255,7 +299,12 @@ impl Vault {
     }
 
     pub fn find(&self, query: &str) -> Vec<SubjectMatch> {
-        let live: RehydrationMap = self.entries.iter().filter(|(_, o)| !o.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let live: RehydrationMap = self
+            .entries
+            .iter()
+            .filter(|(_, o)| !o.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         find_subject(&live, query)
     }
 
@@ -265,7 +314,12 @@ impl Vault {
     /// files already written still contain that token, so the number must never be reassigned to
     /// another person (it would rehydrate to the wrong name).
     pub fn forget(&mut self, query: &str) -> Vec<SubjectMatch> {
-        let mut map: RehydrationMap = self.entries.iter().filter(|(_, o)| !o.is_empty()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut map: RehydrationMap = self
+            .entries
+            .iter()
+            .filter(|(_, o)| !o.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let removed = forget_subject(&mut map, query);
         let mut next = self.to_map();
         for m in &removed {
@@ -280,14 +334,19 @@ impl Vault {
 /// caller passed document text where only public references belong.
 pub fn check_no_tokens(text: &str) -> Result<()> {
     if let Some(m) = TOKEN_RE.find(text) {
-        bail!("egress blocked: outbound text contains pseudonymization token {}", m.as_str());
+        bail!(
+            "egress blocked: outbound text contains pseudonymization token {}",
+            m.as_str()
+        );
     }
     Ok(())
 }
 
 pub fn check_passphrase(passphrase: &str) -> Result<()> {
     if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
-        bail!("passphrase must be at least {MIN_PASSPHRASE_CHARS} characters (set LEXSHIELD_PASSPHRASE)");
+        bail!(
+            "passphrase must be at least {MIN_PASSPHRASE_CHARS} characters (set LINKUP_SAFESEARCH_PASSPHRASE)"
+        );
     }
     Ok(())
 }
@@ -297,13 +356,19 @@ mod tests {
     use super::*;
 
     fn local(pairs: &[(&str, &str)]) -> RehydrationMap {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn same_person_gets_same_token_across_documents() {
         let mut vault = Vault::new();
-        let doc1 = vault.adopt(&local(&[("[PERSON_1]", "Jean Dupont")]), "Contrat de [PERSON_1].");
+        let doc1 = vault.adopt(
+            &local(&[("[PERSON_1]", "Jean Dupont")]),
+            "Contrat de [PERSON_1].",
+        );
         let doc2 = vault.adopt(
             &local(&[("[PERSON_1]", "Marie Curie"), ("[PERSON_2]", "Jean Dupont")]),
             "[PERSON_1] a assigné [PERSON_2].",
@@ -317,7 +382,10 @@ mod tests {
     #[test]
     fn rehydrate_round_trip_and_unknown_tokens() {
         let mut vault = Vault::new();
-        let safe = vault.adopt(&local(&[("[EMAIL_1]", "a@b.fr")]), "Écrire à [EMAIL_1] ou [PERSON_9].");
+        let safe = vault.adopt(
+            &local(&[("[EMAIL_1]", "a@b.fr")]),
+            "Écrire à [EMAIL_1] ou [PERSON_9].",
+        );
         let (back, stats) = vault.rehydrate(&safe);
         assert_eq!(back, "Écrire à a@b.fr ou [PERSON_9].");
         assert_eq!(stats.restored, 1);
@@ -349,7 +417,11 @@ mod tests {
     fn egress_guard_blocks_originals_and_tokens() {
         let mut vault = Vault::new();
         vault.register("PERSON", "Jean Dupont");
-        assert!(vault.egress_check("article L. 442-1 du code de commerce").is_ok());
+        assert!(
+            vault
+                .egress_check("article L. 442-1 du code de commerce")
+                .is_ok()
+        );
         assert!(vault.egress_check("jugement Jean Dupont c/ X").is_err());
         assert!(vault.egress_check("[PERSON_1] c/ X").is_err());
     }
@@ -375,14 +447,26 @@ mod tests {
         vault.register("PERSON", "Jean Dupont");
         let segs = vault.rehydrate_segments("Pour [PERSON_1] et [PERSON_7], fin.");
         let flat: Vec<(&str, bool)> = segs.iter().map(|s| (s.text.as_str(), s.restored)).collect();
-        assert_eq!(flat, vec![("Pour ", false), ("Jean Dupont", true), (" et ", false), ("[PERSON_7]", false), (", fin.", false)]);
+        assert_eq!(
+            flat,
+            vec![
+                ("Pour ", false),
+                ("Jean Dupont", true),
+                (" et ", false),
+                ("[PERSON_7]", false),
+                (", fin.", false)
+            ]
+        );
         assert_eq!(segs[1].token.as_deref(), Some("[PERSON_1]"));
         assert!(vault.rehydrate_segments("").is_empty());
     }
 
     #[test]
     fn parse_token_shapes() {
-        assert_eq!(parse_token("[CASE_NUMBER_12]"), Some(("CASE_NUMBER".into(), 12)));
+        assert_eq!(
+            parse_token("[CASE_NUMBER_12]"),
+            Some(("CASE_NUMBER".into(), 12))
+        );
         assert_eq!(parse_token("[PERSON_1] x"), None);
         assert_eq!(parse_token("PERSON_1"), None);
     }
@@ -393,8 +477,14 @@ mod tests {
         let full = v.register("PERSON", "Jean Dupont");
         let last = v.register("PERSON", "Dupont");
         let city = v.register("CITY", "Paris");
-        assert_eq!(v.pseudonymize("Que reproche-t-on à JEAN DUPONT à Paris ?"), format!("Que reproche-t-on à {full} à {city} ?"));
-        assert_eq!(v.pseudonymize("le dossier Dupont"), format!("le dossier {last}"));
+        assert_eq!(
+            v.pseudonymize("Que reproche-t-on à JEAN DUPONT à Paris ?"),
+            format!("Que reproche-t-on à {full} à {city} ?")
+        );
+        assert_eq!(
+            v.pseudonymize("le dossier Dupont"),
+            format!("le dossier {last}")
+        );
         // word boundaries: no replacement inside another word
         assert_eq!(v.pseudonymize("Parisien"), "Parisien");
         assert_eq!(Vault::new().pseudonymize("rien"), "rien");

@@ -18,6 +18,7 @@ use std::time::Duration;
 pub enum Format {
     Anthropic,
     Openai,
+    Nvidia,
 }
 
 #[derive(Debug, Clone)]
@@ -29,31 +30,49 @@ pub struct LlmConfig {
 }
 
 impl LlmConfig {
-    /// `LEXSHIELD_LLM_FORMAT` (anthropic|openai), `LEXSHIELD_LLM_URL`, `LEXSHIELD_LLM_KEY` (or `ANTHROPIC_API_KEY`),
-    /// `LEXSHIELD_LLM_MODEL`. None when no key is configured.
+    /// NVIDIA_API_KEY selects NVIDIA's hosted model by default. Explicit format, URL, model and
+    /// key settings use the LINKUP_SAFESEARCH_LLM_* variables instead.
     pub fn from_env() -> Option<Self> {
-        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        let format = match get("LEXSHIELD_LLM_FORMAT").as_deref() {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let get = |key: &str| lookup(key).filter(|value| !value.trim().is_empty());
+        let format = match get("LINKUP_SAFESEARCH_LLM_FORMAT").as_deref() {
             Some("openai") => Format::Openai,
+            Some("nvidia") => Format::Nvidia,
+            Some("anthropic") => Format::Anthropic,
+            None if get("NVIDIA_API_KEY").is_some() => Format::Nvidia,
             _ => Format::Anthropic,
         };
-        let key = get("LEXSHIELD_LLM_KEY").or_else(|| get("ANTHROPIC_API_KEY"))?;
+        let key = get("LINKUP_SAFESEARCH_LLM_KEY").or_else(|| match format {
+            Format::Anthropic => get("ANTHROPIC_API_KEY"),
+            Format::Openai => get("OPENAI_API_KEY"),
+            Format::Nvidia => get("NVIDIA_API_KEY"),
+        })?;
         let (default_url, default_model) = match format {
             Format::Anthropic => ("https://api.anthropic.com", "claude-sonnet-5-5"),
             Format::Openai => ("https://api.openai.com", "gpt-4o-mini"),
+            Format::Nvidia => (
+                "https://integrate.api.nvidia.com",
+                "nvidia/nemotron-3.5-lightning-30b-a3b",
+            ),
         };
         Some(Self {
             format,
-            url: get("LEXSHIELD_LLM_URL").unwrap_or_else(|| default_url.to_string()).trim_end_matches('/').to_string(),
+            url: get("LINKUP_SAFESEARCH_LLM_URL")
+                .unwrap_or_else(|| default_url.to_string())
+                .trim_end_matches('/')
+                .to_string(),
             key,
-            model: get("LEXSHIELD_LLM_MODEL").unwrap_or_else(|| default_model.to_string()),
+            model: get("LINKUP_SAFESEARCH_LLM_MODEL").unwrap_or_else(|| default_model.to_string()),
         })
     }
 
     pub fn endpoint(&self) -> String {
         match self.format {
             Format::Anthropic => format!("{}/v1/messages", self.url),
-            Format::Openai => format!("{}/v1/chat/completions", self.url),
+            Format::Openai | Format::Nvidia => format!("{}/v1/chat/completions", self.url),
         }
     }
 }
@@ -65,27 +84,48 @@ Every claim needs at least one quote copied word for word from a passage. If the
 Answer in the language of the question.";
 
 async fn complete(cfg: &LlmConfig, user: &str) -> Result<String> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(90)).build()?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(90))
+        .build()?;
     let req = match cfg.format {
         Format::Anthropic => client
             .post(cfg.endpoint())
             .header("x-api-key", &cfg.key)
             .header("anthropic-version", "2023-06-01")
             .json(&json!({ "model": cfg.model, "max_tokens": 1500, "system": SYSTEM, "messages": [{ "role": "user", "content": user }] })),
-        Format::Openai => client.post(cfg.endpoint()).bearer_auth(&cfg.key).json(&json!({
-            "model": cfg.model,
-            "messages": [{ "role": "system", "content": SYSTEM }, { "role": "user", "content": user }],
-        })),
+        Format::Openai | Format::Nvidia => {
+            let mut body = json!({
+                "model": cfg.model,
+                "max_tokens": 1500,
+                "stream": false,
+                "messages": [{ "role": "system", "content": SYSTEM }, { "role": "user", "content": user }],
+            });
+            if cfg.format == Format::Nvidia {
+                body["reasoning_budget"] = json!(0);
+            }
+            client.post(cfg.endpoint()).bearer_auth(&cfg.key).json(&body)
+        }
     };
-    let resp = req.send().await.with_context(|| format!("calling {}", cfg.endpoint()))?;
+    let resp = req
+        .send()
+        .await
+        .with_context(|| format!("calling {}", cfg.endpoint()))?;
     let status = resp.status();
     let body: Value = resp.json().await.context("model reply was not JSON")?;
     if !status.is_success() {
-        bail!("model endpoint answered {status}: {}", body.to_string().chars().take(300).collect::<String>());
+        bail!(
+            "model endpoint answered {status}: {}",
+            body.to_string().chars().take(300).collect::<String>()
+        );
     }
     let text = match cfg.format {
-        Format::Anthropic => body["content"].as_array().and_then(|a| a.iter().find_map(|b| b["text"].as_str())).map(str::to_string),
-        Format::Openai => body["choices"][0]["message"]["content"].as_str().map(str::to_string),
+        Format::Anthropic => body["content"]
+            .as_array()
+            .and_then(|a| a.iter().find_map(|b| b["text"].as_str()))
+            .map(str::to_string),
+        Format::Openai | Format::Nvidia => body["choices"][0]["message"]["content"]
+            .as_str()
+            .map(str::to_string),
     };
     text.context("model reply had no text")
 }
@@ -133,9 +173,14 @@ fn json_slice(s: &str) -> Option<&str> {
 }
 
 /// Check a model reply against the passages it was shown. Pure, so it is testable without a model.
-pub fn verify_reply(index: &Index, passages: &[usize], reply: &str) -> Result<(Vec<Claim>, Vec<Citation>)> {
-    let raw: RawAnswer = serde_json::from_str(json_slice(reply).context("no JSON object in the model reply")?)
-        .context("the model reply is not the requested JSON")?;
+pub fn verify_reply(
+    index: &Index,
+    passages: &[usize],
+    reply: &str,
+) -> Result<(Vec<Claim>, Vec<Citation>)> {
+    let raw: RawAnswer =
+        serde_json::from_str(json_slice(reply).context("no JSON object in the model reply")?)
+            .context("the model reply is not the requested JSON")?;
     let mut citations: Vec<Citation> = Vec::new();
     let mut claims = Vec::new();
     for c in raw.claims {
@@ -145,20 +190,35 @@ pub fn verify_reply(index: &Index, passages: &[usize], reply: &str) -> Result<(V
             problems.push("no quote supplied".to_string());
         }
         for q in &c.quotes {
-            let Some(pos) = q.passage.trim().trim_start_matches(['P', 'p']).parse::<usize>().ok().filter(|n| (1..=passages.len()).contains(n)) else {
+            let Some(pos) = q
+                .passage
+                .trim()
+                .trim_start_matches(['P', 'p'])
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=passages.len()).contains(n))
+            else {
                 problems.push(format!("unknown passage {:?}", q.passage));
                 continue;
             };
             let chunk = passages[pos - 1];
             match rag::locate_quote(index.chunk_text(chunk), &q.quote) {
-                None => problems.push(format!("quote not found in {}: {:?}", q.passage, q.quote.chars().take(80).collect::<String>())),
+                None => problems.push(format!(
+                    "quote not found in {}: {:?}",
+                    q.passage,
+                    q.quote.chars().take(80).collect::<String>()
+                )),
                 Some(rel) => {
                     let n = citations.len() + 1;
-                    let Some(cit) = rag::citation_for_span(index, n, chunk, rel).filter(|c| c.verified) else {
+                    let Some(cit) =
+                        rag::citation_for_span(index, n, chunk, rel).filter(|c| c.verified)
+                    else {
                         problems.push(format!("span of {} did not verify", q.passage));
                         continue;
                     };
-                    match citations.iter().find(|e| e.doc_id == cit.doc_id && e.start == cit.start && e.end == cit.end) {
+                    match citations.iter().find(|e| {
+                        e.doc_id == cit.doc_id && e.start == cit.start && e.end == cit.end
+                    }) {
                         Some(existing) => ids.push(existing.n),
                         None => {
                             ids.push(cit.n);
@@ -170,19 +230,34 @@ pub fn verify_reply(index: &Index, passages: &[usize], reply: &str) -> Result<(V
         }
         ids.sort_unstable();
         ids.dedup();
-        claims.push(Claim { text: c.text, grounded: problems.is_empty() && !ids.is_empty(), citations: ids, problems });
+        claims.push(Claim {
+            text: c.text,
+            grounded: problems.is_empty() && !ids.is_empty(),
+            citations: ids,
+            problems,
+        });
     }
     Ok((claims, citations))
 }
 
-pub async fn synthesize(index: &Index, vault: &Vault, query: &str, hits: &[Hit], cfg: &LlmConfig) -> Result<Synthesis> {
+pub async fn synthesize(
+    index: &Index,
+    vault: &Vault,
+    query: &str,
+    hits: &[Hit],
+    cfg: &LlmConfig,
+) -> Result<Synthesis> {
     let passages: Vec<usize> = hits.iter().take(5).map(|h| h.chunk).collect();
     if passages.is_empty() {
         bail!("nothing retrieved: nothing to send to the model");
     }
     let mut prompt = format!("Question: {query}\n\n");
     for (i, c) in passages.iter().enumerate() {
-        prompt.push_str(&format!("Passage P{}:\n{}\n\n", i + 1, index.chunk_text(*c)));
+        prompt.push_str(&format!(
+            "Passage P{}:\n{}\n\n",
+            i + 1,
+            index.chunk_text(*c)
+        ));
     }
     // sanitized passages may contain tokens; they must never contain an original value
     vault.check_no_originals(&prompt)?;
@@ -205,6 +280,33 @@ mod tests {
     use super::*;
     use crate::rag::{CorpusDoc, Embedder};
     use axum::{Json, Router, routing::post};
+
+    #[test]
+    fn nvidia_key_selects_the_tested_hosted_model() {
+        let cfg =
+            LlmConfig::from_lookup(|key| (key == "NVIDIA_API_KEY").then(|| "test-key".to_string()))
+                .unwrap();
+        assert_eq!(cfg.format, Format::Nvidia);
+        assert_eq!(
+            cfg.endpoint(),
+            "https://integrate.api.nvidia.com/v1/chat/completions"
+        );
+        assert_eq!(cfg.model, "nvidia/nemotron-3.5-lightning-30b-a3b");
+        assert!(LlmConfig::from_lookup(|_| None).is_none());
+    }
+
+    #[test]
+    fn explicit_provider_overrides_nvidia_default() {
+        let cfg = LlmConfig::from_lookup(|key| match key {
+            "NVIDIA_API_KEY" => Some("nvidia-key".to_string()),
+            "LINKUP_SAFESEARCH_LLM_FORMAT" => Some("anthropic".to_string()),
+            "ANTHROPIC_API_KEY" => Some("anthropic-key".to_string()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(cfg.format, Format::Anthropic);
+        assert_eq!(cfg.key, "anthropic-key");
+    }
 
     async fn index() -> Index {
         let docs = vec![CorpusDoc {
@@ -247,34 +349,61 @@ mod tests {
     #[tokio::test]
     async fn end_to_end_against_a_mock_endpoint_in_both_formats() {
         let idx = index().await;
-        let hits = idx.search("préavis durée relation", 3, rag::Mode::Lexical).await.unwrap();
+        let hits = idx
+            .search("préavis durée relation", 3, rag::Mode::Lexical)
+            .await
+            .unwrap();
         let claims = r#"{"claims":[{"text":"Le préavis tient compte de la durée.","quotes":[{"passage":"P1","quote":"Le préavis doit tenir compte de la durée"}]}]}"#;
         let app = Router::new()
-            .route("/v1/messages", post({
-                let c = claims.to_string();
-                move |Json(b): Json<Value>| {
-                    let c = c.clone();
-                    async move {
-                        assert_eq!(b["model"], "m");
-                        assert!(b["messages"][0]["content"].as_str().unwrap().contains("Passage P1"));
-                        Json(json!({ "content": [{ "type": "text", "text": c }] }))
+            .route(
+                "/v1/messages",
+                post({
+                    let c = claims.to_string();
+                    move |Json(b): Json<Value>| {
+                        let c = c.clone();
+                        async move {
+                            assert_eq!(b["model"], "m");
+                            assert!(
+                                b["messages"][0]["content"]
+                                    .as_str()
+                                    .unwrap()
+                                    .contains("Passage P1")
+                            );
+                            Json(json!({ "content": [{ "type": "text", "text": c }] }))
+                        }
                     }
-                }
-            }))
-            .route("/v1/chat/completions", post({
-                let c = claims.to_string();
-                move |Json(_b): Json<Value>| {
-                    let c = c.clone();
-                    async move { Json(json!({ "choices": [{ "message": { "content": c } }] })) }
-                }
-            }));
+                }),
+            )
+            .route(
+                "/v1/chat/completions",
+                post({
+                    let c = claims.to_string();
+                    move |Json(b): Json<Value>| {
+                        let c = c.clone();
+                        async move {
+                            assert_eq!(b["stream"], false);
+                            if !b["reasoning_budget"].is_null() {
+                                assert_eq!(b["reasoning_budget"], 0);
+                            }
+                            Json(json!({ "choices": [{ "message": { "content": c } }] }))
+                        }
+                    }
+                }),
+            );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let vault = Vault::new();
-        for format in [Format::Anthropic, Format::Openai] {
-            let cfg = LlmConfig { format, url: url.clone(), key: "k".into(), model: "m".into() };
-            let s = synthesize(&idx, &vault, "préavis durée relation", &hits, &cfg).await.unwrap();
+        for format in [Format::Anthropic, Format::Openai, Format::Nvidia] {
+            let cfg = LlmConfig {
+                format,
+                url: url.clone(),
+                key: "k".into(),
+                model: "m".into(),
+            };
+            let s = synthesize(&idx, &vault, "préavis durée relation", &hits, &cfg)
+                .await
+                .unwrap();
             assert_eq!(s.grounded, 1, "{s:#?}");
             assert!(s.endpoint.starts_with(&url));
         }
@@ -287,11 +416,26 @@ mod tests {
         let mut vault = Vault::new();
         vault.register("PERSON", "Jean Dupont");
         // a corpus passage that leaked an original must stop the call before any network access
-        let docs = vec![CorpusDoc { id: "D9".into(), source: "leak.md".into(), text: "Jean Dupont conteste la rupture.".into() }];
+        let docs = vec![CorpusDoc {
+            id: "D9".into(),
+            source: "leak.md".into(),
+            text: "Jean Dupont conteste la rupture.".into(),
+        }];
         let leaky = rag::quick_index(docs, Embedder::hashing()).await.unwrap();
-        let lhits = leaky.search("conteste", 3, rag::Mode::Lexical).await.unwrap();
-        let cfg = LlmConfig { format: Format::Anthropic, url: "http://127.0.0.1:9".into(), key: "k".into(), model: "m".into() };
-        let err = synthesize(&leaky, &vault, "conteste", &lhits, &cfg).await.unwrap_err().to_string();
+        let lhits = leaky
+            .search("conteste", 3, rag::Mode::Lexical)
+            .await
+            .unwrap();
+        let cfg = LlmConfig {
+            format: Format::Anthropic,
+            url: "http://127.0.0.1:9".into(),
+            key: "k".into(),
+            model: "m".into(),
+        };
+        let err = synthesize(&leaky, &vault, "conteste", &lhits, &cfg)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("egress blocked"), "{err}");
         let _ = (idx, hits);
     }

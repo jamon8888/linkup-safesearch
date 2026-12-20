@@ -12,9 +12,9 @@
 //! Public references (article numbers, pourvoi numbers, directive numbers) are deliberately
 //! *not* redacted: the legal reasoning needs them, and `cite` verifies them.
 
+use anyhow::{Result, bail};
 use std::collections::{BTreeSet, HashSet};
 use xberg::types::redaction::PiiCategory;
-use anyhow::{Result, bail};
 use xberg::{RedactionConfig, RedactionPattern, RedactionStrategy, RedactionTerm};
 
 /// Zero-shot labels handed to GLiNER on top of person/organization/location.
@@ -28,7 +28,11 @@ pub const GLINER_CUSTOM_LABELS: &[&str] = &[
 ];
 
 fn pattern(label: &str, pattern: &str) -> RedactionPattern {
-    RedactionPattern { label: label.to_string(), pattern: pattern.to_string(), case_sensitive: false }
+    RedactionPattern {
+        label: label.to_string(),
+        pattern: pattern.to_string(),
+        case_sensitive: false,
+    }
 }
 
 /// French identifiers the generic engine does not know.
@@ -36,18 +40,30 @@ pub fn french_patterns() -> Vec<RedactionPattern> {
     vec![
         // French phone numbers: 06 12 34 56 78, 06.12.34.56.78, +33 6 12 34 56 78, 0033 1 23 ...
         // (xberg's generic phone pattern does not catch the spaced national formats.)
-        pattern("PHONE_FR", r"(?:\+33|0033|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b"),
+        pattern(
+            "PHONE_FR",
+            r"(?:\+33|0033|\b0)\s?[1-9](?:[\s.-]?\d{2}){4}\b",
+        ),
         // Birth date, only with its introducing phrase: "né le 07/11/1967", "née le 7-11-1967".
-        pattern("BIRTH_DATE", r"\bn[ée]e?\s+le\s+\d{1,2}[/.-]\d{1,2}[/.-]\d{4}\b"),
+        pattern(
+            "BIRTH_DATE",
+            r"\bn[ée]e?\s+le\s+\d{1,2}[/.-]\d{1,2}[/.-]\d{4}\b",
+        ),
         // NIR / numéro de sécurité sociale: sex, year, month, department (2A/2B), commune, order, key.
         pattern(
             "NIR",
             r"\b[12]\s?\d{2}\s?(?:0[1-9]|1[0-2]|[2-9]\d)\s?(?:\d{2}|2[AB])\s?\d{3}\s?\d{3}(?:\s?\d{2})?\b",
         ),
         // SIREN (9 digits) / SIRET (14 digits), only when introduced by the keyword.
-        pattern("SIREN_SIRET", r"\b(?:siren|siret)\s*:?\s*n?°?\s*\d(?:[\s.]?\d){8,13}\b"),
+        pattern(
+            "SIREN_SIRET",
+            r"\b(?:siren|siret)\s*:?\s*n?°?\s*\d(?:[\s.]?\d){8,13}\b",
+        ),
         // Court docket numbers: "RG n° 21/01234", "RG 21/1234".
-        pattern("CASE_NUMBER", r"\bR\.?G\.?\s*(?:n°|no|num\.?)?\s*\d{2}/\d{3,6}\b"),
+        pattern(
+            "CASE_NUMBER",
+            r"\bR\.?G\.?\s*(?:n°|no|num\.?)?\s*\d{2}/\d{3,6}\b",
+        ),
         // French licence plates (SIV format).
         pattern("LICENSE_PLATE", r"\b[A-Z]{2}-\d{3}-[A-Z]{2}\b"),
     ]
@@ -100,10 +116,17 @@ pub struct Layers {
 impl Default for Layers {
     fn default() -> Self {
         Self {
-            xberg_regex: ["email", "phone", "iban", "credit_card", "ip_address", "date_of_birth"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            xberg_regex: [
+                "email",
+                "phone",
+                "iban",
+                "credit_card",
+                "ip_address",
+                "date_of_birth",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
             french: true,
             parties: true,
             ml: true,
@@ -114,7 +137,13 @@ impl Default for Layers {
 
 impl Layers {
     pub fn none() -> Self {
-        Self { xberg_regex: BTreeSet::new(), french: false, parties: false, ml: false, labels: crate::detector::LabelPolicy::default() }
+        Self {
+            xberg_regex: BTreeSet::new(),
+            french: false,
+            parties: false,
+            ml: false,
+            labels: crate::detector::LabelPolicy::default(),
+        }
     }
 }
 
@@ -137,7 +166,11 @@ impl Term {
             bail!("term {spec:?}: expected LABEL=value (e.g. PERSON=\"Jean Dupont\")");
         };
         let (label, value) = (label.trim().to_string(), value.trim().to_string());
-        if label.is_empty() || !label.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+        if label.is_empty()
+            || !label
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        {
             bail!("term {spec:?}: label must be UPPER_SNAKE_CASE");
         }
         if value.chars().count() < 3 {
@@ -158,9 +191,17 @@ impl Term {
 }
 
 /// Build the redaction configuration for the enabled `layers`. `gliner` plugs the ONNX NER backend in.
-pub fn redaction_config(ner_model: Option<&str>, min_score: f32, terms: &[Term], layers: &Layers) -> RedactionConfig {
-    let mut categories: HashSet<PiiCategory> =
-        layers.xberg_regex.iter().filter_map(|l| xberg_category(l)).collect();
+pub fn redaction_config(
+    ner_model: Option<&str>,
+    min_score: f32,
+    terms: &[Term],
+    layers: &Layers,
+) -> RedactionConfig {
+    let mut categories: HashSet<PiiCategory> = layers
+        .xberg_regex
+        .iter()
+        .filter_map(|l| xberg_category(l))
+        .collect();
 
     #[cfg(feature = "gliner")]
     if layers.ml {
@@ -199,9 +240,20 @@ pub fn redaction_config(ner_model: Option<&str>, min_score: f32, terms: &[Term],
         // same token inside one pass.
         strategy: RedactionStrategy::TokenReplace,
         ner,
-        custom_patterns: if layers.french { french_patterns() } else { Vec::new() },
+        custom_patterns: if layers.french {
+            french_patterns()
+        } else {
+            Vec::new()
+        },
         custom_terms: if layers.parties {
-            terms.iter().map(|t| RedactionTerm { label: t.label.clone(), value: t.value.clone(), case_sensitive: false }).collect()
+            terms
+                .iter()
+                .map(|t| RedactionTerm {
+                    label: t.label.clone(),
+                    value: t.value.clone(),
+                    case_sensitive: false,
+                })
+                .collect()
         } else {
             Vec::new()
         },
@@ -216,17 +268,33 @@ mod tests {
     use regex::RegexBuilder;
 
     fn matches(label: &str, text: &str) -> bool {
-        let p = french_patterns().into_iter().find(|p| p.label == label).unwrap();
-        RegexBuilder::new(&p.pattern).case_insensitive(true).build().unwrap().is_match(text)
+        let p = french_patterns()
+            .into_iter()
+            .find(|p| p.label == label)
+            .unwrap();
+        RegexBuilder::new(&p.pattern)
+            .case_insensitive(true)
+            .build()
+            .unwrap()
+            .is_match(text)
     }
 
     #[test]
     fn french_patterns_compile_and_match() {
         assert!(matches("NIR", "NIR 1 85 05 78 006 084 36"));
         assert!(matches("SIREN_SIRET", "SIRET : 732 829 320 00074"));
-        assert!(matches("CASE_NUMBER", "dossier RG n° 21/01234 devant le tribunal"));
+        assert!(matches(
+            "CASE_NUMBER",
+            "dossier RG n° 21/01234 devant le tribunal"
+        ));
         assert!(matches("LICENSE_PLATE", "véhicule AB-123-CD"));
-        for phone in ["+33 6 12 34 56 78", "06 11 22 33 44", "06.11.22.33.44", "0033 1 23 45 67 89", "0611223344"] {
+        for phone in [
+            "+33 6 12 34 56 78",
+            "06 11 22 33 44",
+            "06.11.22.33.44",
+            "0033 1 23 45 67 89",
+            "0611223344",
+        ] {
             assert!(matches("PHONE_FR", phone), "{phone}");
         }
         assert!(matches("BIRTH_DATE", "née le 07/11/1967"));
@@ -234,7 +302,13 @@ mod tests {
 
     #[test]
     fn dates_amounts_and_references_are_not_phones() {
-        for text in ["le 12 mars 2020", "25 000 euros", "n° 18-12.345", "RG n° 21/01234", "1240 du Code civil"] {
+        for text in [
+            "le 12 mars 2020",
+            "25 000 euros",
+            "n° 18-12.345",
+            "RG n° 21/01234",
+            "1240 du Code civil",
+        ] {
             assert!(!matches("PHONE_FR", text), "{text}");
         }
     }
@@ -248,27 +322,43 @@ mod tests {
         assert!(cfg.custom_patterns.is_empty() && cfg.custom_terms.is_empty());
 
         let default = redaction_config(None, 0.5, &[], &Layers::default());
-        assert!(default.categories.contains(&PiiCategory::Email) && default.categories.contains(&PiiCategory::Iban));
-        assert!(!default.categories.contains(&PiiCategory::SwiftBic), "BIC stays off by default");
+        assert!(
+            default.categories.contains(&PiiCategory::Email)
+                && default.categories.contains(&PiiCategory::Iban)
+        );
+        assert!(
+            !default.categories.contains(&PiiCategory::SwiftBic),
+            "BIC stays off by default"
+        );
         assert!(!default.custom_patterns.is_empty());
     }
 
     #[test]
     fn terms_parse_and_validate() {
         let t = Term::parse("PERSON=Jean Dupont").unwrap();
-        assert_eq!((t.label.as_str(), t.value.as_str()), ("PERSON", "Jean Dupont"));
+        assert_eq!(
+            (t.label.as_str(), t.value.as_str()),
+            ("PERSON", "Jean Dupont")
+        );
         assert!(Term::parse("person=Jean").is_err());
         assert!(Term::parse("PERSON=Jo").is_err());
         assert!(Term::parse("no equals sign").is_err());
-        let list = Term::parse_file("# parties\nPERSON=Marie Curie\n\nORG=ACME Logistique\n").unwrap();
+        let list =
+            Term::parse_file("# parties\nPERSON=Marie Curie\n\nORG=ACME Logistique\n").unwrap();
         assert_eq!(list.len(), 2);
     }
 
     #[test]
     fn public_references_are_not_matched() {
         for label in ["NIR", "SIREN_SIRET", "CASE_NUMBER", "LICENSE_PLATE"] {
-            assert!(!matches(label, "Cass. com., 12 mars 2020, n° 18-12.345"), "{label}");
-            assert!(!matches(label, "article L. 442-1 du code de commerce"), "{label}");
+            assert!(
+                !matches(label, "Cass. com., 12 mars 2020, n° 18-12.345"),
+                "{label}"
+            );
+            assert!(
+                !matches(label, "article L. 442-1 du code de commerce"),
+                "{label}"
+            );
         }
     }
 }

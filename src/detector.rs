@@ -47,48 +47,300 @@ const O: LabelMode = LabelMode::Observe;
 /// Note what is NOT in the list: organizations, companies, courts. This model does not detect them;
 /// known parties (`--term ORG=...`) cover them.
 pub const LABELS: &[LabelInfo] = &[
-    LabelInfo { label: "person", group: "identity", token: "PERSON", description: "a natural person", default: R },
-    LabelInfo { label: "full_name", group: "identity", token: "PERSON", description: "first + last name", default: R },
-    LabelInfo { label: "first_name", group: "identity", token: "PERSON", description: "given name", default: R },
-    LabelInfo { label: "middle_name", group: "identity", token: "PERSON", description: "middle name", default: R },
-    LabelInfo { label: "last_name", group: "identity", token: "PERSON", description: "family name", default: R },
-    LabelInfo { label: "date_of_birth", group: "identity", token: "BIRTH_DATE", description: "birth date", default: R },
-    LabelInfo { label: "email", group: "contact", token: "EMAIL", description: "e-mail address", default: R },
-    LabelInfo { label: "phone_number", group: "contact", token: "PHONE", description: "phone number", default: R },
-    LabelInfo { label: "username", group: "contact", token: "USERNAME", description: "account handle", default: R },
-    LabelInfo { label: "address", group: "location", token: "ADDRESS", description: "postal address", default: R },
-    LabelInfo { label: "street_address", group: "location", token: "ADDRESS", description: "street + number", default: R },
-    LabelInfo { label: "city", group: "location", token: "CITY", description: "city or town", default: O },
-    LabelInfo { label: "state_or_region", group: "location", token: "REGION", description: "state, département, region", default: O },
-    LabelInfo { label: "postal_code", group: "location", token: "POSTAL_CODE", description: "postal / ZIP code", default: R },
-    LabelInfo { label: "country", group: "location", token: "COUNTRY", description: "country", default: O },
-    LabelInfo { label: "government_id", group: "official ids", token: "NATIONAL_ID", description: "government-issued id", default: R },
-    LabelInfo { label: "national_id_number", group: "official ids", token: "NATIONAL_ID", description: "national id number (NIR...)", default: R },
-    LabelInfo { label: "passport_number", group: "official ids", token: "PASSPORT", description: "passport number", default: R },
-    LabelInfo { label: "drivers_license_number", group: "official ids", token: "DRIVER_LICENSE", description: "driving licence number", default: R },
-    LabelInfo { label: "license_number", group: "official ids", token: "DRIVER_LICENSE", description: "licence number", default: R },
-    LabelInfo { label: "tax_id", group: "official ids", token: "TAX_ID", description: "tax identifier", default: R },
-    LabelInfo { label: "tax_number", group: "official ids", token: "TAX_ID", description: "tax number", default: R },
-    LabelInfo { label: "bank_account", group: "financial", token: "ACCOUNT", description: "bank account", default: R },
-    LabelInfo { label: "account_number", group: "financial", token: "ACCOUNT", description: "account number", default: R },
-    LabelInfo { label: "routing_number", group: "financial", token: "ROUTING", description: "routing / sort code", default: R },
-    LabelInfo { label: "iban", group: "financial", token: "IBAN", description: "IBAN", default: R },
-    LabelInfo { label: "payment_card", group: "financial", token: "CARD", description: "payment card", default: R },
-    LabelInfo { label: "card_number", group: "financial", token: "CARD", description: "card number", default: R },
-    LabelInfo { label: "card_expiry", group: "financial", token: "CARD_EXPIRY", description: "card expiry", default: R },
-    LabelInfo { label: "card_cvv", group: "financial", token: "CARD_CVV", description: "card security code", default: R },
-    LabelInfo { label: "account_id", group: "accounts & secrets", token: "ACCOUNT_ID", description: "account identifier", default: R },
-    LabelInfo { label: "sensitive_account_id", group: "accounts & secrets", token: "ACCOUNT_ID", description: "sensitive account id", default: R },
-    LabelInfo { label: "ip_address", group: "accounts & secrets", token: "IP_ADDRESS", description: "IP address", default: R },
-    LabelInfo { label: "password", group: "accounts & secrets", token: "SECRET", description: "password", default: R },
-    LabelInfo { label: "secret", group: "accounts & secrets", token: "SECRET", description: "secret value", default: R },
-    LabelInfo { label: "api_key", group: "accounts & secrets", token: "SECRET", description: "API key", default: R },
-    LabelInfo { label: "access_token", group: "accounts & secrets", token: "SECRET", description: "access token", default: R },
-    LabelInfo { label: "recovery_code", group: "accounts & secrets", token: "SECRET", description: "recovery code", default: R },
-    LabelInfo { label: "sensitive_date", group: "dates", token: "SENSITIVE_DATE", description: "date tied to a person (event, diagnosis...)", default: R },
-    LabelInfo { label: "document_date", group: "dates", token: "DOC_DATE", description: "date of the document", default: O },
-    LabelInfo { label: "expiration_date", group: "dates", token: "EXPIRY_DATE", description: "expiry date", default: R },
-    LabelInfo { label: "transaction_date", group: "dates", token: "TX_DATE", description: "transaction date", default: O },
+    LabelInfo {
+        label: "person",
+        group: "identity",
+        token: "PERSON",
+        description: "a natural person",
+        default: R,
+    },
+    LabelInfo {
+        label: "full_name",
+        group: "identity",
+        token: "PERSON",
+        description: "first + last name",
+        default: R,
+    },
+    LabelInfo {
+        label: "first_name",
+        group: "identity",
+        token: "PERSON",
+        description: "given name",
+        default: R,
+    },
+    LabelInfo {
+        label: "middle_name",
+        group: "identity",
+        token: "PERSON",
+        description: "middle name",
+        default: R,
+    },
+    LabelInfo {
+        label: "last_name",
+        group: "identity",
+        token: "PERSON",
+        description: "family name",
+        default: R,
+    },
+    LabelInfo {
+        label: "date_of_birth",
+        group: "identity",
+        token: "BIRTH_DATE",
+        description: "birth date",
+        default: R,
+    },
+    LabelInfo {
+        label: "email",
+        group: "contact",
+        token: "EMAIL",
+        description: "e-mail address",
+        default: R,
+    },
+    LabelInfo {
+        label: "phone_number",
+        group: "contact",
+        token: "PHONE",
+        description: "phone number",
+        default: R,
+    },
+    LabelInfo {
+        label: "username",
+        group: "contact",
+        token: "USERNAME",
+        description: "account handle",
+        default: R,
+    },
+    LabelInfo {
+        label: "address",
+        group: "location",
+        token: "ADDRESS",
+        description: "postal address",
+        default: R,
+    },
+    LabelInfo {
+        label: "street_address",
+        group: "location",
+        token: "ADDRESS",
+        description: "street + number",
+        default: R,
+    },
+    LabelInfo {
+        label: "city",
+        group: "location",
+        token: "CITY",
+        description: "city or town",
+        default: O,
+    },
+    LabelInfo {
+        label: "state_or_region",
+        group: "location",
+        token: "REGION",
+        description: "state, département, region",
+        default: O,
+    },
+    LabelInfo {
+        label: "postal_code",
+        group: "location",
+        token: "POSTAL_CODE",
+        description: "postal / ZIP code",
+        default: R,
+    },
+    LabelInfo {
+        label: "country",
+        group: "location",
+        token: "COUNTRY",
+        description: "country",
+        default: O,
+    },
+    LabelInfo {
+        label: "government_id",
+        group: "official ids",
+        token: "NATIONAL_ID",
+        description: "government-issued id",
+        default: R,
+    },
+    LabelInfo {
+        label: "national_id_number",
+        group: "official ids",
+        token: "NATIONAL_ID",
+        description: "national id number (NIR...)",
+        default: R,
+    },
+    LabelInfo {
+        label: "passport_number",
+        group: "official ids",
+        token: "PASSPORT",
+        description: "passport number",
+        default: R,
+    },
+    LabelInfo {
+        label: "drivers_license_number",
+        group: "official ids",
+        token: "DRIVER_LICENSE",
+        description: "driving licence number",
+        default: R,
+    },
+    LabelInfo {
+        label: "license_number",
+        group: "official ids",
+        token: "DRIVER_LICENSE",
+        description: "licence number",
+        default: R,
+    },
+    LabelInfo {
+        label: "tax_id",
+        group: "official ids",
+        token: "TAX_ID",
+        description: "tax identifier",
+        default: R,
+    },
+    LabelInfo {
+        label: "tax_number",
+        group: "official ids",
+        token: "TAX_ID",
+        description: "tax number",
+        default: R,
+    },
+    LabelInfo {
+        label: "bank_account",
+        group: "financial",
+        token: "ACCOUNT",
+        description: "bank account",
+        default: R,
+    },
+    LabelInfo {
+        label: "account_number",
+        group: "financial",
+        token: "ACCOUNT",
+        description: "account number",
+        default: R,
+    },
+    LabelInfo {
+        label: "routing_number",
+        group: "financial",
+        token: "ROUTING",
+        description: "routing / sort code",
+        default: R,
+    },
+    LabelInfo {
+        label: "iban",
+        group: "financial",
+        token: "IBAN",
+        description: "IBAN",
+        default: R,
+    },
+    LabelInfo {
+        label: "payment_card",
+        group: "financial",
+        token: "CARD",
+        description: "payment card",
+        default: R,
+    },
+    LabelInfo {
+        label: "card_number",
+        group: "financial",
+        token: "CARD",
+        description: "card number",
+        default: R,
+    },
+    LabelInfo {
+        label: "card_expiry",
+        group: "financial",
+        token: "CARD_EXPIRY",
+        description: "card expiry",
+        default: R,
+    },
+    LabelInfo {
+        label: "card_cvv",
+        group: "financial",
+        token: "CARD_CVV",
+        description: "card security code",
+        default: R,
+    },
+    LabelInfo {
+        label: "account_id",
+        group: "accounts & secrets",
+        token: "ACCOUNT_ID",
+        description: "account identifier",
+        default: R,
+    },
+    LabelInfo {
+        label: "sensitive_account_id",
+        group: "accounts & secrets",
+        token: "ACCOUNT_ID",
+        description: "sensitive account id",
+        default: R,
+    },
+    LabelInfo {
+        label: "ip_address",
+        group: "accounts & secrets",
+        token: "IP_ADDRESS",
+        description: "IP address",
+        default: R,
+    },
+    LabelInfo {
+        label: "password",
+        group: "accounts & secrets",
+        token: "SECRET",
+        description: "password",
+        default: R,
+    },
+    LabelInfo {
+        label: "secret",
+        group: "accounts & secrets",
+        token: "SECRET",
+        description: "secret value",
+        default: R,
+    },
+    LabelInfo {
+        label: "api_key",
+        group: "accounts & secrets",
+        token: "SECRET",
+        description: "API key",
+        default: R,
+    },
+    LabelInfo {
+        label: "access_token",
+        group: "accounts & secrets",
+        token: "SECRET",
+        description: "access token",
+        default: R,
+    },
+    LabelInfo {
+        label: "recovery_code",
+        group: "accounts & secrets",
+        token: "SECRET",
+        description: "recovery code",
+        default: R,
+    },
+    LabelInfo {
+        label: "sensitive_date",
+        group: "dates",
+        token: "SENSITIVE_DATE",
+        description: "date tied to a person (event, diagnosis...)",
+        default: R,
+    },
+    LabelInfo {
+        label: "document_date",
+        group: "dates",
+        token: "DOC_DATE",
+        description: "date of the document",
+        default: O,
+    },
+    LabelInfo {
+        label: "expiration_date",
+        group: "dates",
+        token: "EXPIRY_DATE",
+        description: "expiry date",
+        default: R,
+    },
+    LabelInfo {
+        label: "transaction_date",
+        group: "dates",
+        token: "TX_DATE",
+        description: "transaction date",
+        default: O,
+    },
 ];
 
 /// Per-label handling. Unknown labels (a model with other labels) are `Off`.
@@ -97,7 +349,12 @@ pub struct LabelPolicy(pub BTreeMap<String, LabelMode>);
 
 impl Default for LabelPolicy {
     fn default() -> Self {
-        Self(LABELS.iter().map(|l| (l.label.to_string(), l.default)).collect())
+        Self(
+            LABELS
+                .iter()
+                .map(|l| (l.label.to_string(), l.default))
+                .collect(),
+        )
     }
 }
 
@@ -107,23 +364,33 @@ impl LabelPolicy {
     }
 
     pub fn mode(&self, label: &str) -> LabelMode {
-        self.0.get(&label.trim().to_lowercase()).copied().unwrap_or(LabelMode::Off)
+        self.0
+            .get(&label.trim().to_lowercase())
+            .copied()
+            .unwrap_or(LabelMode::Off)
     }
 
     /// Labels the model must be asked for.
     pub fn active(&self) -> Vec<&str> {
-        self.0.iter().filter(|(_, m)| **m != LabelMode::Off).map(|(l, _)| l.as_str()).collect()
+        self.0
+            .iter()
+            .filter(|(_, m)| **m != LabelMode::Off)
+            .map(|(l, _)| l.as_str())
+            .collect()
     }
 
     /// Parse `{label: "redact"|"observe"|"off"}`; labels not mentioned keep their default.
     pub fn from_json(v: &serde_json::Value) -> Result<Self, String> {
         let mut policy = Self::default();
-        let Some(map) = v.as_object() else { return Ok(policy) };
+        let Some(map) = v.as_object() else {
+            return Ok(policy);
+        };
         for (label, mode) in map {
             if !LABELS.iter().any(|l| l.label == label) {
                 return Err(format!("unknown label {label:?}"));
             }
-            let mode: LabelMode = serde_json::from_value(mode.clone()).map_err(|_| format!("label {label}: redact | observe | off"))?;
+            let mode: LabelMode = serde_json::from_value(mode.clone())
+                .map_err(|_| format!("label {label}: redact | observe | off"))?;
             policy.0.insert(label.clone(), mode);
         }
         Ok(policy)
@@ -143,7 +410,15 @@ pub fn token_label(model_label: &str) -> String {
     if let Some(info) = LABELS.iter().find(|l| l.label == key) {
         return info.token.to_string();
     }
-    key.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect()
+    key.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// What the filter did to the raw detections: the numbers behind "NER quality" in the UI.
@@ -230,7 +505,11 @@ impl Detector {
     pub fn load_gliner2(model_dir: &Path, lora_dir: Option<&Path>) -> Result<Self> {
         for file in ["model.safetensors", "tokenizer.json"] {
             if !model_dir.join(file).is_file() {
-                anyhow::bail!("{} not found in {} (see install.sh --with-gliner2)", file, model_dir.display());
+                anyhow::bail!(
+                    "{} not found in {} (see install.sh --with-gliner2)",
+                    file,
+                    model_dir.display()
+                );
             }
         }
         let backend = xberg::text::ner::candle::CandleBackend::from_local(model_dir, lora_dir)
@@ -240,7 +519,9 @@ impl Detector {
 
     #[cfg(not(feature = "gliner2"))]
     pub fn load_gliner2(_model_dir: &Path, _lora_dir: Option<&Path>) -> Result<Self> {
-        anyhow::bail!("this build has no GLiNER2 support: rebuild with `--features gliner2` (install.sh --with-gliner2)")
+        anyhow::bail!(
+            "this build has no GLiNER2 support: rebuild with `--features gliner2` (install.sh --with-gliner2)"
+        )
     }
 
     /// A fixed list of detections from a JSON file `[{"label","text","score"}]`. A test double for
@@ -254,12 +535,25 @@ impl Detector {
             score: Option<f32>,
         }
         let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-        Ok(Detector::Fixed(rows.into_iter().map(|r| Candidate { label: r.label, text: r.text, score: r.score }).collect()))
+        Ok(Detector::Fixed(
+            rows.into_iter()
+                .map(|r| Candidate {
+                    label: r.label,
+                    text: r.text,
+                    score: r.score,
+                })
+                .collect(),
+        ))
     }
 
     /// Detect on the *raw* document text; returns text-only external findings for the labels the
     /// policy redacts, and the values it only observes.
-    pub async fn detect(&self, content: &str, min_score: f32, policy: &LabelPolicy) -> Result<Detection> {
+    pub async fn detect(
+        &self,
+        content: &str,
+        min_score: f32,
+        policy: &LabelPolicy,
+    ) -> Result<Detection> {
         let mut candidates = Vec::new();
         #[allow(unused_mut)]
         let mut windows_used = 1usize;
@@ -270,8 +564,11 @@ impl Detector {
             #[cfg(feature = "gliner2")]
             Detector::Gliner2(g) => {
                 use xberg::text::ner::NerBackend;
-                let categories: Vec<xberg::EntityCategory> =
-                    policy.active().into_iter().map(|l| xberg::EntityCategory::Custom(l.to_string())).collect();
+                let categories: Vec<xberg::EntityCategory> = policy
+                    .active()
+                    .into_iter()
+                    .map(|l| xberg::EntityCategory::Custom(l.to_string()))
+                    .collect();
                 let parts = windows(content, WINDOW_CHARS);
                 windows_used = parts.len();
                 for window in parts {
@@ -285,13 +582,22 @@ impl Detector {
                             xberg::EntityCategory::Custom(label) => label,
                             other => format!("{other:?}"),
                         };
-                        candidates.push(Candidate { label, text: e.text, score: e.confidence });
+                        candidates.push(Candidate {
+                            label,
+                            text: e.text,
+                            score: e.confidence,
+                        });
                     }
                 }
             }
         }
         let (findings, observed, stats) = finalize(candidates, content, min_score, policy);
-        Ok(Detection { findings, observed, stats, windows: windows_used })
+        Ok(Detection {
+            findings,
+            observed,
+            stats,
+            windows: windows_used,
+        })
     }
 }
 
@@ -306,7 +612,10 @@ pub fn finalize(
     policy: &LabelPolicy,
 ) -> (Vec<ExternalRedactionFinding>, Vec<Observed>, DetectionStats) {
     let public_refs: Vec<String> = cite::extract(content).into_iter().map(|c| c.text).collect();
-    let mut stats = DetectionStats { candidates: candidates.len(), ..Default::default() };
+    let mut stats = DetectionStats {
+        candidates: candidates.len(),
+        ..Default::default()
+    };
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     let mut observed = Vec::new();
@@ -334,7 +643,10 @@ pub fn finalize(
             stats.dropped_low_score += 1;
             continue;
         }
-        if public_refs.iter().any(|r| r.contains(&text) || text.contains(r.as_str())) {
+        if public_refs
+            .iter()
+            .any(|r| r.contains(&text) || text.contains(r.as_str()))
+        {
             stats.dropped_public_reference += 1;
             continue;
         }
@@ -354,9 +666,19 @@ pub fn finalize(
             None => stats.unscored += 1,
         }
         if mode == LabelMode::Observe {
-            observed.push(Observed { label, text, score: c.score });
+            observed.push(Observed {
+                label,
+                text,
+                score: c.score,
+            });
         } else {
-            out.push(ExternalRedactionFinding { label: token, text: Some(text), start: None, end: None, score: c.score });
+            out.push(ExternalRedactionFinding {
+                label: token,
+                text: Some(text),
+                start: None,
+                end: None,
+                score: c.score,
+            });
         }
     }
     stats.kept = out.len();
@@ -377,7 +699,12 @@ pub fn windows(text: &str, max_chars: usize) -> Vec<&str> {
         };
         let head = &rest[..limit];
         // Newline and space are one byte, so `+ 1` is always a char boundary.
-        let cut = head.rfind('\n').or_else(|| head.rfind(' ')).map(|i| i + 1).filter(|&i| i > 0).unwrap_or(limit);
+        let cut = head
+            .rfind('\n')
+            .or_else(|| head.rfind(' '))
+            .map(|i| i + 1)
+            .filter(|&i| i > 0)
+            .unwrap_or(limit);
         out.push(&rest[..cut]);
         rest = &rest[cut..];
     }
@@ -389,7 +716,11 @@ mod tests {
     use super::*;
 
     fn cand(label: &str, text: &str, score: Option<f32>) -> Candidate {
-        Candidate { label: label.into(), text: text.into(), score }
+        Candidate {
+            label: label.into(),
+            text: text.into(),
+            score,
+        }
     }
 
     #[test]
@@ -416,13 +747,32 @@ mod tests {
             0.5,
             &LabelPolicy::all(LabelMode::Redact),
         );
-        let got: Vec<(String, String)> = out.iter().map(|f| (f.label.clone(), f.text.clone().unwrap())).collect();
-        assert_eq!(got, vec![("PERSON".into(), "Jean Dupont".into()), ("ADDRESS".into(), "5 rue Cler".into())]);
+        let got: Vec<(String, String)> = out
+            .iter()
+            .map(|f| (f.label.clone(), f.text.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("PERSON".into(), "Jean Dupont".into()),
+                ("ADDRESS".into(), "5 rue Cler".into())
+            ]
+        );
         assert!(out.iter().all(|f| f.start.is_none() && f.end.is_none()));
         assert_eq!(stats.candidates, 6);
-        assert_eq!((stats.kept, stats.dropped_duplicate, stats.dropped_too_short), (2, 1, 1));
-        assert_eq!((stats.dropped_low_score, stats.dropped_public_reference), (1, 1));
-        assert_eq!(stats.score_histogram[9] + stats.unscored, 2, "0.9 lands in the top bucket, None is counted apart");
+        assert_eq!(
+            (stats.kept, stats.dropped_duplicate, stats.dropped_too_short),
+            (2, 1, 1)
+        );
+        assert_eq!(
+            (stats.dropped_low_score, stats.dropped_public_reference),
+            (1, 1)
+        );
+        assert_eq!(
+            stats.score_histogram[9] + stats.unscored,
+            2,
+            "0.9 lands in the top bucket, None is counted apart"
+        );
     }
 
     #[test]
@@ -433,16 +783,55 @@ mod tests {
         for l in LABELS {
             let t = token_label(l.label);
             assert_eq!(t, l.token);
-            assert!(crate::vault::parse_token(&format!("[{t}_1]")).is_some(), "{t} must round-trip through the vault token regex");
+            assert!(
+                crate::vault::parse_token(&format!("[{t}_1]")).is_some(),
+                "{t} must round-trip through the vault token regex"
+            );
         }
         // every label of the card, in the card's own spelling
         for card_label in [
-            "person", "full_name", "first_name", "middle_name", "last_name", "date_of_birth", "email", "phone_number", "address",
-            "street_address", "city", "state_or_region", "postal_code", "country", "government_id", "national_id_number",
-            "passport_number", "drivers_license_number", "license_number", "tax_id", "tax_number", "bank_account", "account_number",
-            "routing_number", "iban", "payment_card", "card_number", "card_expiry", "card_cvv", "username", "ip_address", "account_id",
-            "sensitive_account_id", "password", "secret", "api_key", "access_token", "recovery_code", "sensitive_date", "document_date",
-            "expiration_date", "transaction_date",
+            "person",
+            "full_name",
+            "first_name",
+            "middle_name",
+            "last_name",
+            "date_of_birth",
+            "email",
+            "phone_number",
+            "address",
+            "street_address",
+            "city",
+            "state_or_region",
+            "postal_code",
+            "country",
+            "government_id",
+            "national_id_number",
+            "passport_number",
+            "drivers_license_number",
+            "license_number",
+            "tax_id",
+            "tax_number",
+            "bank_account",
+            "account_number",
+            "routing_number",
+            "iban",
+            "payment_card",
+            "card_number",
+            "card_expiry",
+            "card_cvv",
+            "username",
+            "ip_address",
+            "account_id",
+            "sensitive_account_id",
+            "password",
+            "secret",
+            "api_key",
+            "access_token",
+            "recovery_code",
+            "sensitive_date",
+            "document_date",
+            "expiration_date",
+            "transaction_date",
         ] {
             assert!(unique.contains(card_label), "missing {card_label}");
         }
@@ -462,7 +851,10 @@ mod tests {
         let (out, observed, stats) = finalize(cands.clone(), content, 0.5, &LabelPolicy::default());
         let redacted: Vec<&str> = out.iter().map(|f| f.text.as_deref().unwrap()).collect();
         assert_eq!(redacted, vec!["Jean Dupont", "75002", "hunter2xx"]);
-        assert_eq!(observed.iter().map(|o| o.text.as_str()).collect::<Vec<_>>(), vec!["Paris", "France"]);
+        assert_eq!(
+            observed.iter().map(|o| o.text.as_str()).collect::<Vec<_>>(),
+            vec!["Paris", "France"]
+        );
         assert_eq!((stats.kept, stats.observed), (3, 2));
         assert_eq!(stats.by_label["city"].mode, "observe");
         assert_eq!(stats.by_label["password"].kept, 1);
@@ -475,16 +867,24 @@ mod tests {
         assert_eq!(out.len(), 4);
         assert!(observed.is_empty());
         assert_eq!(stats.dropped_label_off, 1);
-        assert!(!policy.active().contains(&"country"), "an Off label is not even requested from the model");
+        assert!(
+            !policy.active().contains(&"country"),
+            "an Off label is not even requested from the model"
+        );
         assert!(policy.active().contains(&"city"));
     }
 
     #[test]
     fn policy_json_rejects_unknown_labels_and_modes() {
-        let ok = LabelPolicy::from_json(&serde_json::json!({"city": "redact", "iban": "off"})).unwrap();
+        let ok =
+            LabelPolicy::from_json(&serde_json::json!({"city": "redact", "iban": "off"})).unwrap();
         assert_eq!(ok.mode("city"), LabelMode::Redact);
         assert_eq!(ok.mode("iban"), LabelMode::Off);
-        assert_eq!(ok.mode("email"), LabelMode::Redact, "unmentioned labels keep their default");
+        assert_eq!(
+            ok.mode("email"),
+            LabelMode::Redact,
+            "unmentioned labels keep their default"
+        );
         assert!(LabelPolicy::from_json(&serde_json::json!({"organization": "redact"})).is_err());
         assert!(LabelPolicy::from_json(&serde_json::json!({"city": "maybe"})).is_err());
         assert_eq!(LabelPolicy::default().mode("not_a_label"), LabelMode::Off);
@@ -492,11 +892,16 @@ mod tests {
 
     #[test]
     fn windows_cover_everything_in_order() {
-        let text = "Zoé Müller écrit à Hélène.\nDeuxième ligne très longue avec des accents éèà ".repeat(40);
+        let text = "Zoé Müller écrit à Hélène.\nDeuxième ligne très longue avec des accents éèà "
+            .repeat(40);
         let parts = windows(&text, 120);
         assert!(parts.len() > 5);
         assert_eq!(parts.concat(), text, "windows must tile the text exactly");
-        assert!(parts.iter().all(|p| p.chars().count() <= 120), "{:?}", parts.iter().map(|p| p.chars().count()).max());
+        assert!(
+            parts.iter().all(|p| p.chars().count() <= 120),
+            "{:?}",
+            parts.iter().map(|p| p.chars().count()).max()
+        );
         // A single unbroken run longer than the window is hard-split, not dropped.
         let blob = "é".repeat(500);
         assert_eq!(windows(&blob, 100).concat(), blob);

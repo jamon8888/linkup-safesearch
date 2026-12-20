@@ -1530,6 +1530,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotenvy"
+version = "0.15.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2262,9 +2268,6 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
-dependencies = [
- "foldhash 0.2.0",
-]
 
 [[package]]
 name = "hashify"
@@ -3057,25 +3060,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
-name = "lexshield"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "clap",
- "getrandom 0.3.4",
- "regex",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "unicode-normalization",
- "walkdir",
- "xberg",
-]
-
-[[package]]
 name = "libbz2-rs-sys"
 version = "0.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3117,6 +3101,30 @@ name = "libyaml-rs"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e126dda6f34391ab7b444f9922055facc83c07a910da3eb16f1e4d9c45dc777"
+
+[[package]]
+name = "linkup-safesearch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "clap",
+ "dotenvy",
+ "getrandom 0.3.4",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokenizers",
+ "tokio",
+ "unicode-normalization",
+ "walkdir",
+ "xberg",
+]
 
 [[package]]
 name = "linux-raw-sys"
@@ -3185,15 +3193,6 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.21",
  "weezl 0.2.1",
-]
-
-[[package]]
-name = "lru"
-version = "0.18.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
-dependencies = [
- "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -6884,14 +6883,12 @@ dependencies = [
  "libc",
  "log",
  "lopdf",
- "lru",
  "mail-parser",
  "mathemascii",
  "memchr",
  "memmap2",
  "mime",
  "mime_guess",
- "ndarray",
  "nom-exif",
  "num_cpus",
  "once_cell",
@@ -6920,7 +6917,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tiff",
- "tokenizers",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "tracing",

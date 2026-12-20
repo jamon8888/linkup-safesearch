@@ -1,5 +1,5 @@
 [package]
-name = "lexshield"
+name = "linkup-safesearch"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
@@ -7,14 +7,22 @@ description = "Local-first PII shield for legal dossiers: xberg extraction + GLi
 license = "MIT"
 
 [features]
-default = []
+# The demo is real by default: GLiNER2 PII model (Candle) + dense multilingual embeddings.
+# Use --no-default-features for a lightweight deterministic-only build.
+default = ["gliner2", "embeddings"]
 # GLiNER zero-shot NER through xberg (downloads ONNX weights from Hugging Face on first use).
 gliner = ["xberg/ner-onnx", "xberg/redaction-ml"]
 # GLiNER2 (fastino/gliner2-*, e.g. gliner2-privacy-filter-PII-multi) via xberg's pure-Rust Candle
 # backend: loads a local directory (model.safetensors + tokenizer.json + config.json), optional LoRA.
 gliner2 = ["xberg/ner-candle"]
-# Dense chunk embeddings computed on already-pseudonymized text (ONNX, downloads a model on first use).
-embeddings = ["xberg/embeddings"]
+# Dense chunk embeddings computed on already-pseudonymized text with a real
+# multilingual-e5-base XLM-Roberta model run locally through Candle (pure Rust).
+embeddings = [
+  "dep:candle-core",
+  "dep:candle-nn",
+  "dep:candle-transformers",
+  "dep:tokenizers",
+]
 # Scanned documents (Tesseract/Paddle OCR). Heavy build, off by default.
 ocr = ["xberg/ocr"]
 
@@ -36,6 +44,19 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 tempfile = "3"
 getrandom = "0.3"
 unicode-normalization = "0.1"
+dotenvy = "0.15.7"
+candle-core = { version = "0.11.1", optional = true }
+candle-nn = { version = "0.11.1", optional = true }
+candle-transformers = { version = "0.11.1", optional = true }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
+
+# Candle transformer inference is very slow unoptimised; optimise just those crates in dev/test builds.
+[profile.dev.package.candle-core]
+opt-level = 3
+[profile.dev.package.candle-nn]
+opt-level = 3
+[profile.dev.package.candle-transformers]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

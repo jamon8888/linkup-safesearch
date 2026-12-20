@@ -1,4 +1,4 @@
-//! `lexshield serve`: a local-only web demo.
+//! `linkup-safesearch serve`: a local-only web demo.
 //!
 //! Threat model: a web page open in the same browser must not be able to drive this server.
 //! - bound to 127.0.0.1 only;
@@ -17,8 +17,8 @@ use crate::legal::{self, Layers, Term};
 use crate::linkup::{self, Client, Op};
 use crate::llm::{self, LlmConfig};
 use crate::rag::{self, CorpusDoc, Embedder, Index, Mode};
-use crate::{cite, mock_linkup};
 use crate::vault::{self, Vault};
+use crate::{cite, mock_linkup};
 use anyhow::{Context, Result};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -39,14 +39,35 @@ const MAX_UPLOAD_BYTES: usize = 120 * 1024 * 1024;
 
 /// The synthetic dossier shipped inside the binary, so the demo works with zero files at hand.
 const SAMPLE: [(&str, &[u8]); 7] = [
-    ("Contrat_Dupont.txt", include_bytes!("../examples/dossier/Contrat_Dupont.txt")),
-    ("assignation.html", include_bytes!("../examples/dossier/assignation.html")),
-    ("note_interne.docx", include_bytes!("../examples/dossier/note_interne.docx")),
-    ("paiements Curie.csv", include_bytes!("../examples/dossier/paiements Curie.csv")),
+    (
+        "Contrat_Dupont.txt",
+        include_bytes!("../examples/dossier/Contrat_Dupont.txt"),
+    ),
+    (
+        "assignation.html",
+        include_bytes!("../examples/dossier/assignation.html"),
+    ),
+    (
+        "note_interne.docx",
+        include_bytes!("../examples/dossier/note_interne.docx"),
+    ),
+    (
+        "paiements Curie.csv",
+        include_bytes!("../examples/dossier/paiements Curie.csv"),
+    ),
     // public-law notes in three languages (no personal data): they give the search something to cross
-    ("memo_rupture_brutale.md", include_bytes!("../examples/dossier/memo_rupture_brutale.md")),
-    ("gdpr_breach_note.md", include_bytes!("../examples/dossier/gdpr_breach_note.md")),
-    ("nota_ruptura.txt", include_bytes!("../examples/dossier/nota_ruptura.txt")),
+    (
+        "memo_rupture_brutale.md",
+        include_bytes!("../examples/dossier/memo_rupture_brutale.md"),
+    ),
+    (
+        "gdpr_breach_note.md",
+        include_bytes!("../examples/dossier/gdpr_breach_note.md"),
+    ),
+    (
+        "nota_ruptura.txt",
+        include_bytes!("../examples/dossier/nota_ruptura.txt"),
+    ),
 ];
 const SAMPLE_PARTIES: &str = include_str!("../examples/parties.txt");
 const SAMPLE_GOLD: &str = include_str!("../examples/gold.json");
@@ -62,7 +83,7 @@ pub struct ServeOptions {
     pub linkup_key: Option<String>,
     pub chunk_chars: usize,
     pub min_score: f32,
-    /// Unlock at start (from LEXSHIELD_PASSPHRASE); otherwise the page asks.
+    /// Unlock at start (from LINKUP_SAFESEARCH_PASSPHRASE); otherwise the page asks.
     pub passphrase: Option<String>,
     /// Override of the Linkup base URL (env `LINKUP_BASE_URL`); ignored with `mock_linkup`.
     pub linkup_base_url: Option<String>,
@@ -124,7 +145,12 @@ impl App {
         self.passphrase.lock().expect("passphrase lock").clone()
     }
     fn unlocked(&self) -> Result<String, ApiError> {
-        self.pass().ok_or_else(|| ApiError(StatusCode::CONFLICT, "vault is locked: enter your passphrase first".into()))
+        self.pass().ok_or_else(|| {
+            ApiError(
+                StatusCode::CONFLICT,
+                "vault is locked: enter your passphrase first".into(),
+            )
+        })
     }
 }
 
@@ -154,7 +180,11 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
     getrandom::fill(&mut raw).map_err(|e| anyhow::anyhow!("no randomness available: {e}"))?;
     let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
 
-    if let Some(parent) = opts.vault_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(parent) = opts
+        .vault_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent)?;
     }
     let initial = match &opts.passphrase {
@@ -175,11 +205,17 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         chunk_chars: opts.chunk_chars,
         min_score: opts.min_score,
         busy: tokio::sync::Mutex::new(()),
-        linkup_base_url: if opts.mock_linkup { Some(mock_linkup::spawn().await?) } else { opts.linkup_base_url },
+        linkup_base_url: if opts.mock_linkup {
+            Some(mock_linkup::spawn().await?)
+        } else {
+            opts.linkup_base_url
+        },
         mock_linkup: opts.mock_linkup,
         ocr_languages: opts.ocr_languages,
         jobs: Mutex::new(Vec::new()),
-        embedder: opts.embedder.unwrap_or_else(|| Arc::new(Embedder::hashing())),
+        embedder: opts
+            .embedder
+            .unwrap_or_else(|| Arc::new(Embedder::hashing())),
         llm: opts.llm,
         corpus: Mutex::new(Corpus::default()),
         index: tokio::sync::RwLock::new(None),
@@ -202,6 +238,7 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         .route("/index", post(index_start))
         .route("/corpus/clear", post(corpus_clear))
         .route("/search", post(search))
+        .route("/ask", post(ask_combined))
         .route("/search/eval", post(search_eval))
         .route("/jobs/{id}", get(job_get))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
@@ -213,10 +250,15 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         .with_state(state.clone());
 
     let url = format!("http://127.0.0.1:{port}/");
-    println!("lexshield demo  ->  {url}");
-    println!("local only (127.0.0.1), nothing is sent anywhere unless you press 'Verify with Linkup'. Ctrl-C to stop.");
+    println!("linkup-safesearch demo  ->  {url}");
+    println!(
+        "local only (127.0.0.1); Linkup and model requests run only when you choose those actions. Ctrl-C to stop."
+    );
     if state.mock_linkup {
-        println!("MOCK Linkup API at {} (synthetic answers; proves the harness, not Linkup)", state.linkup_base_url.as_deref().unwrap_or(""));
+        println!(
+            "MOCK Linkup API at {} (synthetic answers; proves the harness, not Linkup)",
+            state.linkup_base_url.as_deref().unwrap_or("")
+        );
     }
     if opts.open {
         open_browser(&url);
@@ -251,15 +293,29 @@ fn open_browser(url: &str) {
 // ---------------------------------------------------------------- guards
 
 async fn require_host(State(app): State<Shared>, req: Request, next: Next) -> Response {
-    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
     if !app.hosts.iter().any(|allowed| allowed == host) {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "unexpected Host header"}))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "unexpected Host header"})),
+        )
+            .into_response();
     }
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
@@ -271,9 +327,17 @@ async fn require_host(State(app): State<Shared>, req: Request, next: Next) -> Re
 }
 
 async fn require_token(State(app): State<Shared>, req: Request, next: Next) -> Response {
-    let ok = req.headers().get("x-lexshield-token").and_then(|v| v.to_str().ok()).is_some_and(|t| t == app.token);
+    let ok = req
+        .headers()
+        .get("x-linkup-safesearch-token")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t == app.token);
     if !ok {
-        return (StatusCode::FORBIDDEN, Json(json!({"error": "missing or wrong X-Lexshield-Token"}))).into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "missing or wrong X-Linkup-SafeSearch-Token"})),
+        )
+            .into_response();
     }
     next.run(req).await
 }
@@ -281,16 +345,26 @@ async fn require_token(State(app): State<Shared>, req: Request, next: Next) -> R
 // ---------------------------------------------------------------- handlers
 
 async fn index(State(app): State<Shared>) -> Html<String> {
-    Html(INDEX_HTML.replace("__LEXSHIELD_TOKEN__", &app.token).replace("__SAMPLE_PARTIES__", &js_escape(SAMPLE_PARTIES)))
+    Html(
+        INDEX_HTML
+            .replace("__LINKUP_SAFESEARCH_TOKEN__", &app.token)
+            .replace("__SAMPLE_PARTIES__", &js_escape(SAMPLE_PARTIES)),
+    )
 }
 
 /// Escape for embedding inside a JS template literal in the page.
 fn js_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${").replace("</", "<\\/")
+    s.replace('\\', "\\\\")
+        .replace('`', "\\`")
+        .replace("${", "\\${")
+        .replace("</", "<\\/")
 }
 
 async fn status(State(app): State<Shared>) -> Json<Value> {
-    let entries = app.pass().and_then(|p| Vault::open(&app.vault_path, &p).ok()).map(|v| v.len());
+    let entries = app
+        .pass()
+        .and_then(|p| Vault::open(&app.vault_path, &p).ok())
+        .map(|v| v.len());
     let defaults = Layers::default();
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -324,8 +398,12 @@ async fn unlock(State(app): State<Shared>, Json(body): Json<UnlockBody>) -> ApiR
     vault::check_passphrase(&body.passphrase).map_err(|e| bad(e.to_string()))?;
     let _guard = app.busy.lock().await;
     if app.vault_path.exists() {
-        Vault::open(&app.vault_path, &body.passphrase)
-            .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "wrong passphrase, or the vault file is damaged".into()))?;
+        Vault::open(&app.vault_path, &body.passphrase).map_err(|_| {
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                "wrong passphrase, or the vault file is damaged".into(),
+            )
+        })?;
     } else {
         Vault::new().save(&app.vault_path, &body.passphrase)?;
     }
@@ -361,12 +439,17 @@ fn safe_name(raw: &str, taken: &mut Vec<String>) -> String {
 /// Layers from the page: `{xberg_regex: [labels], french, parties, ml}`; absent = defaults.
 fn parse_layers(raw: Option<&Value>) -> Result<Layers, ApiError> {
     let mut layers = Layers::default();
-    let Some(v) = raw.filter(|v| v.is_object()) else { return Ok(layers) };
+    let Some(v) = raw.filter(|v| v.is_object()) else {
+        return Ok(layers);
+    };
     if let Some(list) = v.get("xberg_regex").and_then(Value::as_array) {
         let mut set = BTreeSet::new();
         for item in list {
             let label = item.as_str().unwrap_or("");
-            if !legal::XBERG_REGEX_CATEGORIES.iter().any(|(l, _)| *l == label) {
+            if !legal::XBERG_REGEX_CATEGORIES
+                .iter()
+                .any(|(l, _)| *l == label)
+            {
                 return Err(bad(format!("unknown xberg regex category {label:?}")));
             }
             set.insert(label.to_string());
@@ -376,7 +459,11 @@ fn parse_layers(raw: Option<&Value>) -> Result<Layers, ApiError> {
     if let Some(labels) = v.get("labels") {
         layers.labels = crate::detector::LabelPolicy::from_json(labels).map_err(bad)?;
     }
-    for (key, slot) in [("french", &mut layers.french), ("parties", &mut layers.parties), ("ml", &mut layers.ml)] {
+    for (key, slot) in [
+        ("french", &mut layers.french),
+        ("parties", &mut layers.parties),
+        ("ml", &mut layers.ml),
+    ] {
         if let Some(b) = v.get(key).and_then(Value::as_bool) {
             *slot = b;
         }
@@ -385,14 +472,15 @@ fn parse_layers(raw: Option<&Value>) -> Result<Layers, ApiError> {
 }
 
 fn entities_view(d: &ingest::DocReport) -> Value {
-    json!(d
-        .entities
-        .iter()
-        .map(|e| json!({
-            "token": e.token, "category": e.category, "layers": e.layers,
-            "occurrences": e.occurrences, "max_score": e.max_score, "original": e.original,
-        }))
-        .collect::<Vec<_>>())
+    json!(
+        d.entities
+            .iter()
+            .map(|e| json!({
+                "token": e.token, "category": e.category, "layers": e.layers,
+                "occurrences": e.occurrences, "max_score": e.max_score, "original": e.original,
+            }))
+            .collect::<Vec<_>>()
+    )
 }
 
 fn gold() -> Gold {
@@ -418,7 +506,8 @@ async fn run_ingest(
     std::fs::create_dir_all(&dossier).map_err(anyhow::Error::from)?;
     let mut taken = Vec::new();
     for (name, bytes) in files {
-        std::fs::write(dossier.join(safe_name(&name, &mut taken)), bytes).map_err(anyhow::Error::from)?;
+        std::fs::write(dossier.join(safe_name(&name, &mut taken)), bytes)
+            .map_err(anyhow::Error::from)?;
     }
 
     let manifest = ingest::run(&IngestOptions {
@@ -437,7 +526,14 @@ async fn run_ingest(
     .await?;
 
     let strip = |s: &str| s.strip_prefix("dossier/").unwrap_or(s).to_string();
-    add_to_corpus(app, manifest.documents.iter().map(|d| (strip(&d.source), d.sanitized.clone())).collect());
+    add_to_corpus(
+        app,
+        manifest
+            .documents
+            .iter()
+            .map(|d| (strip(&d.source), d.sanitized.clone()))
+            .collect(),
+    );
     let documents: Vec<Value> = manifest
         .documents
         .iter()
@@ -454,11 +550,20 @@ async fn run_ingest(
             json!({ "id": d.id, "source": strip(&d.source), "sanitized": d.sanitized, "report": report })
         })
         .collect();
-    let failures: Vec<Value> =
-        manifest.failures.iter().map(|f| json!({ "id": f.id, "source": strip(&f.source), "error": f.error })).collect();
-    let entries = Vault::open(&app.vault_path, &pass).map(|v| v.len()).unwrap_or(0);
+    let failures: Vec<Value> = manifest
+        .failures
+        .iter()
+        .map(|f| json!({ "id": f.id, "source": strip(&f.source), "error": f.error }))
+        .collect();
+    let entries = Vault::open(&app.vault_path, &pass)
+        .map(|v| v.len())
+        .unwrap_or(0);
     let evaluation = with_eval.then(|| {
-        let outs: Vec<&str> = manifest.documents.iter().map(|d| d.sanitized.as_str()).collect();
+        let outs: Vec<&str> = manifest
+            .documents
+            .iter()
+            .map(|d| d.sanitized.as_str())
+            .collect();
         eval::evaluate(&gold(), &outs)
     });
     Ok(Json(json!({
@@ -472,7 +577,11 @@ async fn ingest_upload(State(app): State<Shared>, mut multipart: Multipart) -> A
     let mut files = Vec::new();
     let mut terms = String::new();
     let mut layers_raw: Option<Value> = None;
-    while let Some(field) = multipart.next_field().await.map_err(|e| bad(e.to_string()))? {
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| bad(e.to_string()))?
+    {
         let name = field.name().unwrap_or("").to_string();
         match (name.as_str(), field.file_name().map(str::to_string)) {
             ("terms", _) => terms = field.text().await.map_err(|e| bad(e.to_string()))?,
@@ -500,7 +609,10 @@ struct SampleBody {
 }
 
 async fn ingest_sample(State(app): State<Shared>, Json(body): Json<SampleBody>) -> ApiResult {
-    let files = SAMPLE.iter().map(|(n, b)| (n.to_string(), b.to_vec())).collect();
+    let files = SAMPLE
+        .iter()
+        .map(|(n, b)| (n.to_string(), b.to_vec()))
+        .collect();
     let terms = body.terms.unwrap_or_else(|| SAMPLE_PARTIES.to_string());
     let layers = parse_layers(body.layers.as_ref())?;
     run_ingest(&app, files, &terms, layers, true).await
@@ -536,7 +648,9 @@ fn matches_json(vault: &Vault, queries: &[String]) -> Vec<Value> {
         for m in vault.find(q) {
             if !seen.contains(&m.token) {
                 seen.push(m.token.clone());
-                out.push(json!({ "token": m.token, "category": m.category, "original": m.original }));
+                out.push(
+                    json!({ "token": m.token, "category": m.category, "original": m.original }),
+                );
             }
         }
     }
@@ -546,7 +660,9 @@ fn matches_json(vault: &Vault, queries: &[String]) -> Vec<Value> {
 async fn vault_find(State(app): State<Shared>, Json(body): Json<QueriesBody>) -> ApiResult {
     let pass = app.unlocked()?;
     let vault = Vault::open_existing(&app.vault_path, &pass)?;
-    Ok(Json(json!({ "matches": matches_json(&vault, &body.queries) })))
+    Ok(Json(
+        json!({ "matches": matches_json(&vault, &body.queries) }),
+    ))
 }
 
 async fn vault_forget(State(app): State<Shared>, Json(body): Json<QueriesBody>) -> ApiResult {
@@ -557,7 +673,12 @@ async fn vault_forget(State(app): State<Shared>, Json(body): Json<QueriesBody>) 
     if !body.confirm || matches.is_empty() {
         return Ok(Json(json!({ "matches": matches, "erased": 0 })));
     }
-    let erased: usize = body.queries.iter().filter(|q| !q.trim().is_empty()).map(|q| vault.forget(q).len()).sum();
+    let erased: usize = body
+        .queries
+        .iter()
+        .filter(|q| !q.trim().is_empty())
+        .map(|q| vault.forget(q).len())
+        .sum();
     vault.save(&app.vault_path, &pass)?;
     Ok(Json(json!({ "matches": matches, "erased": erased })))
 }
@@ -573,7 +694,11 @@ struct CiteBody {
 
 impl App {
     /// Key from the page, else the one configured at start; with the mock, a placeholder.
-    fn linkup_client(&self, from_page: Option<&str>, budget: Option<f64>) -> Result<Client, ApiError> {
+    fn linkup_client(
+        &self,
+        from_page: Option<&str>,
+        budget: Option<f64>,
+    ) -> Result<Client, ApiError> {
         let key = from_page
             .map(str::trim)
             .filter(|k| !k.is_empty())
@@ -587,7 +712,9 @@ impl App {
 
 fn linkup_error(e: linkup::LinkupError) -> ApiError {
     let status = match e.status {
-        Some(s) if (400..600).contains(&s) => StatusCode::from_u16(s).unwrap_or(StatusCode::BAD_GATEWAY),
+        Some(s) if (400..600).contains(&s) => {
+            StatusCode::from_u16(s).unwrap_or(StatusCode::BAD_GATEWAY)
+        }
         _ => StatusCode::BAD_REQUEST,
     };
     ApiError(status, e.to_string())
@@ -601,12 +728,18 @@ async fn cite_check(State(app): State<Shared>, Json(body): Json<CiteBody>) -> Ap
             .iter()
             .map(|c| json!({ "citation": c, "endpoint": cite::LINKUP_ENDPOINT, "request": cite::build_request(c) }))
             .collect();
-        return Ok(Json(json!({ "citations": citations, "requests": requests })));
+        return Ok(Json(
+            json!({ "citations": citations, "requests": requests }),
+        ));
     }
     let client = app.linkup_client(body.linkup_api_key.as_deref(), None)?;
     let vault = Vault::open_existing(&app.vault_path, &pass)?;
-    let reports = cite::verify_all(citations.clone(), &client, Some(&vault), 4).await.map_err(|e| bad(format!("{e:#}")))?;
-    Ok(Json(json!({ "citations": citations, "reports": reports, "mock": app.mock_linkup, "est_cost_usd": client.spent() })))
+    let reports = cite::verify_all(citations.clone(), &client, Some(&vault), 4)
+        .await
+        .map_err(|e| bad(format!("{e:#}")))?;
+    Ok(Json(
+        json!({ "citations": citations, "reports": reports, "mock": app.mock_linkup, "est_cost_usd": client.spent() }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -629,8 +762,13 @@ async fn linkup_call(State(app): State<Shared>, Json(req): Json<CallBody>) -> Ap
         linkup::guard_json(b, Some(&vault)).map_err(|e| bad(format!("{e:#}")))?;
     }
     let client = app.linkup_client(req.linkup_api_key.as_deref(), None)?;
-    let call = client.call(op, req.id.as_deref(), req.body.as_ref()).await.map_err(linkup_error)?;
-    Ok(Json(json!({ "status": call.status, "latency_ms": call.latency_ms, "attempts": call.attempts, "est_cost_usd": call.est_cost_usd, "body": call.body, "mock": app.mock_linkup })))
+    let call = client
+        .call(op, req.id.as_deref(), req.body.as_ref())
+        .await
+        .map_err(linkup_error)?;
+    Ok(Json(
+        json!({ "status": call.status, "latency_ms": call.latency_ms, "attempts": call.attempts, "est_cost_usd": call.est_cost_usd, "body": call.body, "mock": app.mock_linkup }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -659,13 +797,18 @@ async fn experiment_start(State(app): State<Shared>, Json(req): Json<ExperimentB
     }
     let mock = app.mock_linkup;
     let spec = req.spec;
-    let poll = if mock { Duration::from_millis(60) } else { Duration::from_secs(6) };
+    let poll = if mock {
+        Duration::from_millis(60)
+    } else {
+        Duration::from_secs(6)
+    };
     let progress = job.progress.clone();
     tokio::spawn(async move {
         match experiment::run(&client, &spec, poll, progress).await {
             Ok(report) => {
                 let md = experiment::to_markdown(&report, mock);
-                *job.result.lock().expect("job result") = Some(json!({ "report": report, "markdown": md, "mock": mock }));
+                *job.result.lock().expect("job result") =
+                    Some(json!({ "report": report, "markdown": md, "mock": mock }));
                 *job.status.lock().expect("job status") = "done".into();
             }
             Err(e) => {
@@ -704,7 +847,10 @@ async fn job_get(State(app): State<Shared>, Path(id): Path<String>) -> ApiResult
 }
 
 /// Sample dossier + gold file with explicit layers and a throwaway vault.
-async fn eval_once(app: &App, layers: Layers) -> Result<(eval::EvalReport, usize, usize), ApiError> {
+async fn eval_once(
+    app: &App,
+    layers: Layers,
+) -> Result<(eval::EvalReport, usize, usize), ApiError> {
     let tmp = tempfile::tempdir().map_err(anyhow::Error::from)?;
     let dossier = tmp.path().join("dossier");
     std::fs::create_dir_all(&dossier).map_err(anyhow::Error::from)?;
@@ -725,9 +871,17 @@ async fn eval_once(app: &App, layers: Layers) -> Result<(eval::EvalReport, usize
         ocr_languages: app.ocr_languages.clone(),
     })
     .await?;
-    let outs: Vec<&str> = manifest.documents.iter().map(|d| d.sanitized.as_str()).collect();
+    let outs: Vec<&str> = manifest
+        .documents
+        .iter()
+        .map(|d| d.sanitized.as_str())
+        .collect();
     let entities = manifest.documents.iter().map(|d| d.entities.len()).sum();
-    Ok((eval::evaluate(&gold(), &outs), entities, manifest.failures.len()))
+    Ok((
+        eval::evaluate(&gold(), &outs),
+        entities,
+        manifest.failures.len(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -741,7 +895,9 @@ async fn eval_sample(State(app): State<Shared>, Json(body): Json<EvalBody>) -> A
     let layers = parse_layers(body.layers.as_ref())?;
     let _guard = app.busy.lock().await;
     let (report, entities, failures) = eval_once(&app, layers).await?;
-    Ok(Json(json!({ "eval": report, "entities": entities, "failures": failures })))
+    Ok(Json(
+        json!({ "eval": report, "entities": entities, "failures": failures }),
+    ))
 }
 
 /// Which layer is worth what? Re-run the sample with layers switched on/off and measure both errors.
@@ -749,18 +905,86 @@ async fn ablation(State(app): State<Shared>) -> ApiResult {
     app.unlocked()?;
     let _guard = app.busy.lock().await;
     let all = Layers::default();
-    let regex_only = Layers { french: false, parties: false, ml: false, ..Layers::default() };
+    let regex_only = Layers {
+        french: false,
+        parties: false,
+        ml: false,
+        ..Layers::default()
+    };
     let configs: Vec<(&str, Layers)> = vec![
         ("all layers", all.clone()),
         ("xberg regex only", regex_only.clone()),
-        ("french patterns only", Layers { xberg_regex: Default::default(), french: true, parties: false, ml: false, ..Layers::default() }),
-        ("known parties only", Layers { xberg_regex: Default::default(), french: false, parties: true, ml: false, ..Layers::default() }),
-        ("regex + french (no names)", Layers { parties: false, ml: false, ..all.clone() }),
-        ("without xberg regex", Layers { xberg_regex: Default::default(), ..all.clone() }),
-        ("without french patterns", Layers { french: false, ..all.clone() }),
-        ("without known parties", Layers { parties: false, ..all.clone() }),
-        ("ML only", Layers { xberg_regex: Default::default(), french: false, parties: false, ml: true, ..Layers::default() }),
-        ("with SWIFT/BIC regex", Layers { xberg_regex: all.xberg_regex.iter().cloned().chain(["swift_bic".to_string()]).collect(), ..all.clone() }),
+        (
+            "french patterns only",
+            Layers {
+                xberg_regex: Default::default(),
+                french: true,
+                parties: false,
+                ml: false,
+                ..Layers::default()
+            },
+        ),
+        (
+            "known parties only",
+            Layers {
+                xberg_regex: Default::default(),
+                french: false,
+                parties: true,
+                ml: false,
+                ..Layers::default()
+            },
+        ),
+        (
+            "regex + french (no names)",
+            Layers {
+                parties: false,
+                ml: false,
+                ..all.clone()
+            },
+        ),
+        (
+            "without xberg regex",
+            Layers {
+                xberg_regex: Default::default(),
+                ..all.clone()
+            },
+        ),
+        (
+            "without french patterns",
+            Layers {
+                french: false,
+                ..all.clone()
+            },
+        ),
+        (
+            "without known parties",
+            Layers {
+                parties: false,
+                ..all.clone()
+            },
+        ),
+        (
+            "ML only",
+            Layers {
+                xberg_regex: Default::default(),
+                french: false,
+                parties: false,
+                ml: true,
+                ..Layers::default()
+            },
+        ),
+        (
+            "with SWIFT/BIC regex",
+            Layers {
+                xberg_regex: all
+                    .xberg_regex
+                    .iter()
+                    .cloned()
+                    .chain(["swift_bic".to_string()])
+                    .collect(),
+                ..all.clone()
+            },
+        ),
         ("no layer", Layers::none()),
     ];
     let ml_loaded = app.detector.is_some();
@@ -778,7 +1002,9 @@ async fn ablation(State(app): State<Shared>) -> ApiResult {
             "entities": entities, "failures": failures,
         }));
     }
-    Ok(Json(json!({ "rows": rows, "gold": { "pii": gold().pii.len(), "keep": gold().keep.len() }, "ml_loaded": ml_loaded })))
+    Ok(Json(
+        json!({ "rows": rows, "gold": { "pii": gold().pii.len(), "keep": gold().keep.len() }, "ml_loaded": ml_loaded }),
+    ))
 }
 
 // ---------------------------------------------------------------- search / RAG
@@ -804,7 +1030,13 @@ fn add_to_corpus(app: &App, docs: Vec<(String, String)>) {
 async fn corpus_view(app: &App) -> Value {
     let (docs, version) = {
         let c = app.corpus.lock().expect("corpus");
-        (c.docs.iter().map(|d| json!({ "id": d.id, "source": d.source, "chars": d.text.chars().count() })).collect::<Vec<_>>(), c.version)
+        (
+            c.docs
+                .iter()
+                .map(|d| json!({ "id": d.id, "source": d.source, "chars": d.text.chars().count() }))
+                .collect::<Vec<_>>(),
+            c.version,
+        )
     };
     let built = app.index.read().await;
     json!({
@@ -836,7 +1068,9 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
         (c.docs.clone(), c.version)
     };
     if docs.is_empty() {
-        return Err(bad("the corpus is empty: ingest some documents first (Dossier tab)"));
+        return Err(bad(
+            "the corpus is empty: ingest some documents first (Dossier tab)",
+        ));
     }
     let id = format!("job-{:08x}", rand_u32());
     let job = Arc::new(JobState::default());
@@ -853,10 +1087,15 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
     tokio::spawn(async move {
         let started = std::time::Instant::now();
         let p = progress.clone();
-        let built = Index::build(docs, task_app.embedder.clone(), RAG_CHUNK_CHARS, move |done, total| {
-            p.total.store(total, Ordering::SeqCst);
-            p.done.store(done, Ordering::SeqCst);
-        })
+        let built = Index::build(
+            docs,
+            task_app.embedder.clone(),
+            RAG_CHUNK_CHARS,
+            move |done, total| {
+                p.total.store(total, Ordering::SeqCst);
+                p.done.store(done, Ordering::SeqCst);
+            },
+        )
         .await;
         match built {
             Ok(index) => {
@@ -865,7 +1104,11 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
                     "chunks": index.chunks.len(), "dense": index.has_dense(), "dense_error": index.dense_error,
                     "embedder": index.embedder_info(), "ms": ms,
                 });
-                *task_app.index.write().await = Some(Built { index: Arc::new(index), version, ms });
+                *task_app.index.write().await = Some(Built {
+                    index: Arc::new(index),
+                    version,
+                    ms,
+                });
                 *job.result.lock().expect("job result") = Some(info);
                 *job.status.lock().expect("job status") = "done".into();
             }
@@ -900,7 +1143,11 @@ fn default_mode() -> Mode {
 }
 
 fn shown(vault: &Vault, text: &str, reveal: bool) -> String {
-    if reveal { vault.rehydrate(text).0 } else { text.to_string() }
+    if reveal {
+        vault.rehydrate(text).0
+    } else {
+        text.to_string()
+    }
 }
 
 fn citation_view(vault: &Vault, c: &rag::Citation, reveal: bool) -> Value {
@@ -908,13 +1155,25 @@ fn citation_view(vault: &Vault, c: &rag::Citation, reveal: bool) -> Value {
 }
 
 /// A chunk cut into segments so the page can highlight the cited sentences in their context.
-fn segments_view(index: &Index, vault: &Vault, hit: &rag::Hit, cites: &[&rag::Citation], reveal: bool) -> Vec<Value> {
+fn segments_view(
+    index: &Index,
+    vault: &Vault,
+    hit: &rag::Hit,
+    cites: &[&rag::Citation],
+    reveal: bool,
+) -> Vec<Value> {
     let chunk = &index.chunks[hit.chunk];
     let doc = &index.docs[chunk.doc];
-    let (cs, ce) = (rag::char_offset(&doc.text, chunk.start), rag::char_offset(&doc.text, chunk.end));
+    let (cs, ce) = (
+        rag::char_offset(&doc.text, chunk.start),
+        rag::char_offset(&doc.text, chunk.end),
+    );
     let chars: Vec<char> = doc.text.chars().collect();
-    let mut marks: Vec<(usize, usize, usize)> =
-        cites.iter().filter(|c| c.doc_id == doc.id && c.start >= cs && c.end <= ce).map(|c| (c.start, c.end, c.n)).collect();
+    let mut marks: Vec<(usize, usize, usize)> = cites
+        .iter()
+        .filter(|c| c.doc_id == doc.id && c.start >= cs && c.end <= ce)
+        .map(|c| (c.start, c.end, c.n))
+        .collect();
     marks.sort_unstable();
     let mut out = Vec::new();
     let mut at = cs;
@@ -939,7 +1198,12 @@ fn segments_view(index: &Index, vault: &Vault, hit: &rag::Hit, cites: &[&rag::Ci
 async fn built_index(app: &App) -> Result<(Arc<Index>, bool), ApiError> {
     let version = app.corpus.lock().expect("corpus").version;
     let guard = app.index.read().await;
-    let b = guard.as_ref().ok_or_else(|| ApiError(StatusCode::CONFLICT, "no search index yet: build it first (Search tab > Build index)".into()))?;
+    let b = guard.as_ref().ok_or_else(|| {
+        ApiError(
+            StatusCode::CONFLICT,
+            "no search index yet: build it first (Search tab > Build index)".into(),
+        )
+    })?;
     Ok((b.index.clone(), b.version != version))
 }
 
@@ -952,7 +1216,10 @@ async fn search(State(app): State<Shared>, Json(body): Json<SearchBody>) -> ApiR
     let (index, stale) = built_index(&app).await?;
     let pseudo = vault.pseudonymize(body.query.trim());
     let started = std::time::Instant::now();
-    let hits = index.search(&pseudo, body.k.clamp(1, 20), body.mode).await.map_err(|e| bad(format!("{e:#}")))?;
+    let hits = index
+        .search(&pseudo, body.k.clamp(1, 20), body.mode)
+        .await
+        .map_err(|e| bad(format!("{e:#}")))?;
     let search_ms = started.elapsed().as_millis();
 
     let wanted = body.answer.as_deref().unwrap_or("extractive");
@@ -961,13 +1228,15 @@ async fn search(State(app): State<Shared>, Json(body): Json<SearchBody>) -> ApiR
     let mut llm_error = None;
     let mut cites: Vec<rag::Citation> = Vec::new();
     if wanted == "extractive" || wanted == "llm" {
-        let a = rag::extractive_answer(&index, &pseudo, &hits, 3).await.map_err(|e| bad(format!("{e:#}")))?;
+        let a = rag::extractive_answer(&index, &pseudo, &hits, 3)
+            .await
+            .map_err(|e| bad(format!("{e:#}")))?;
         cites.extend(a.citations.iter().cloned());
         answer = Some(a);
     }
     if wanted == "llm" {
         match &app.llm {
-            None => llm_error = Some("no model configured: set LEXSHIELD_LLM_KEY (and optionally LEXSHIELD_LLM_FORMAT / LEXSHIELD_LLM_URL / LEXSHIELD_LLM_MODEL) before starting".to_string()),
+            None => llm_error = Some("no model configured: set NVIDIA_API_KEY or LINKUP_SAFESEARCH_LLM_KEY (and optionally LINKUP_SAFESEARCH_LLM_FORMAT / LINKUP_SAFESEARCH_LLM_URL / LINKUP_SAFESEARCH_LLM_MODEL) before starting".to_string()),
             Some(cfg) => match llm::synthesize(&index, &vault, &pseudo, &hits, cfg).await {
                 Ok(s) => {
                     // numbering continues after the extractive citations so both can be highlighted together
@@ -1017,19 +1286,334 @@ async fn search(State(app): State<Shared>, Json(body): Json<SearchBody>) -> ApiR
     })))
 }
 
+#[derive(Deserialize)]
+struct AskBody {
+    query: String,
+    #[serde(default = "default_k")]
+    k: usize,
+    #[serde(default = "default_mode")]
+    mode: Mode,
+    /// flash | fast | standard | deep
+    #[serde(default = "default_depth")]
+    depth: String,
+    /// searchResults | sourcedAnswer | structured
+    #[serde(default = "default_output_type")]
+    output_type: String,
+    #[serde(default)]
+    official_only: bool,
+    /// Append the public legal references found in the local dossier to the Linkup query.
+    #[serde(default = "default_true")]
+    ground_query: bool,
+    /// Verify the local authorities through Linkup /search (official domains only).
+    #[serde(default)]
+    verify_authorities: bool,
+    #[serde(default)]
+    reveal: bool,
+    #[serde(default)]
+    max_results: Option<u32>,
+    #[serde(default)]
+    budget_usd: Option<f64>,
+    /// Optional explicit public query for Linkup (checked by the egress guard).
+    #[serde(default)]
+    linkup_query: Option<String>,
+    #[serde(default)]
+    linkup_api_key: Option<String>,
+}
+fn default_depth() -> String {
+    "standard".into()
+}
+fn default_output_type() -> String {
+    "sourcedAnswer".into()
+}
+fn default_true() -> bool {
+    true
+}
+
+/// Per-request budget guard for the coupled RAG + Linkup call (one search plus optional checks).
+const ASK_DEFAULT_BUDGET_USD: f64 = 0.50;
+
+/// Replace vault tokens with spaces so a pseudonymized question can become a public query.
+fn strip_vault_tokens(text: &str) -> String {
+    let re = regex::Regex::new(r"\[[A-Z][A-Z0-9_]*?_\d+\]").expect("token regex");
+    re.replace_all(text, " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Build the exact public query sent to Linkup: the clean question, optionally grounded with
+/// the local dossier's public legal references. Never includes document passages or tokens.
+fn build_linkup_query(base: &str, authorities: &[String], ground: bool) -> String {
+    let base = base.trim();
+    if !ground || authorities.is_empty() {
+        return base.to_string();
+    }
+    let lower = base.to_lowercase();
+    let extra: Vec<&str> = authorities
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !lower.contains(&a.to_lowercase()))
+        .take(4)
+        .collect();
+    if extra.is_empty() {
+        return base.to_string();
+    }
+    let suffix = format!("Autorités citées dans le dossier : {}.", extra.join(" ; "));
+    if base.is_empty() {
+        suffix
+    } else {
+        format!("{base}\n{suffix}")
+    }
+}
+
+/// Collect the public legal references found in the local citations and top passages.
+fn local_authorities(
+    index: &Index,
+    hits: &[rag::Hit],
+    cites: &[rag::Citation],
+) -> Vec<cite::Citation> {
+    let mut text = cites
+        .iter()
+        .map(|c| c.quote.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for h in hits.iter().take(3) {
+        text.push('\n');
+        text.push_str(index.chunk_text(h.chunk));
+    }
+    let mut seen = BTreeSet::new();
+    cite::extract(&text)
+        .into_iter()
+        .filter(|c| seen.insert(c.text.to_lowercase()))
+        .take(6)
+        .collect()
+}
+
+/// Compact view of the source objects returned by Linkup, whatever the output type.
+fn linkup_sources(body: &Value) -> Vec<Value> {
+    fn arrays(v: &Value) -> Vec<&Vec<Value>> {
+        let mut out = Vec::new();
+        for key in ["results", "sources"] {
+            if let Some(a) = v.get(key).and_then(Value::as_array) {
+                out.push(a);
+            }
+        }
+        if let Some(o) = v.get("output").filter(|o| o.is_object()) {
+            out.extend(arrays(o));
+        }
+        if let Some(d) = v.get("data").filter(|d| d.is_object()) {
+            out.extend(arrays(d));
+        }
+        out
+    }
+    let mut seen = BTreeSet::new();
+    let mut sources = Vec::new();
+    for arr in arrays(body) {
+        for item in arr {
+            let (url, title, snippet) = match item {
+                Value::String(s) => (s.clone(), String::new(), String::new()),
+                Value::Object(o) => {
+                    let text = |keys: &[&str]| {
+                        keys.iter()
+                            .find_map(|k| o.get(*k).and_then(Value::as_str))
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    (
+                        text(&["url", "link"]),
+                        text(&["name", "title", "source"]),
+                        text(&["content", "snippet", "description", "excerpt"]),
+                    )
+                }
+                _ => continue,
+            };
+            if url.is_empty() || !seen.insert(url.clone()) {
+                continue;
+            }
+            sources.push(json!({ "url": url, "title": title, "snippet": snippet }));
+        }
+    }
+    sources
+}
+
+/// One question, two cooperating engines: local RAG over the pseudonymized dossier plus a
+/// live Linkup `/search`. Only the clean public query (optionally with the local authorities)
+/// leaves the machine; the exact request is returned so the page can show it.
+async fn ask_combined(State(app): State<Shared>, Json(body): Json<AskBody>) -> ApiResult {
+    let pass = app.unlocked()?;
+    if body.query.trim().is_empty() {
+        return Err(bad("empty query"));
+    }
+    if !["flash", "fast", "standard", "deep"].contains(&body.depth.as_str()) {
+        return Err(bad("depth: flash | fast | standard | deep"));
+    }
+    if !["searchResults", "sourcedAnswer", "structured"].contains(&body.output_type.as_str()) {
+        return Err(bad(
+            "outputType: searchResults | sourcedAnswer | structured",
+        ));
+    }
+    let vault = Vault::open_existing(&app.vault_path, &pass)?;
+    let (index, stale) = built_index(&app).await?;
+
+    // 1. Local RAG: the question is pseudonymized before retrieval and synthesis.
+    let pseudo = vault.pseudonymize(body.query.trim());
+    let started = std::time::Instant::now();
+    let hits = index
+        .search(&pseudo, body.k.clamp(1, 20), body.mode)
+        .await
+        .map_err(|e| bad(format!("{e:#}")))?;
+    let search_ms = started.elapsed().as_millis();
+    let answer = rag::extractive_answer(&index, &pseudo, &hits, 4)
+        .await
+        .map_err(|e| bad(format!("{e:#}")))?;
+    let cites = answer.citations.clone();
+    let cite_refs: Vec<&rag::Citation> = cites.iter().collect();
+    let results: Vec<Value> = hits
+        .iter()
+        .map(|h| {
+            json!({
+                "doc_id": h.doc_id, "source": h.source, "score": h.score,
+                "lexical_rank": h.lexical_rank, "lexical_score": h.lexical_score,
+                "semantic_rank": h.semantic_rank, "semantic_score": h.semantic_score,
+                "matched_terms": h.matched_terms,
+                "segments": segments_view(&index, &vault, h, &cite_refs, body.reveal),
+            })
+        })
+        .collect();
+    let answer_view = json!({
+        "kind": answer.kind, "note": answer.note,
+        "sentences": answer.sentences.iter().map(|s| json!({
+            "text": shown(&vault, &s.text, body.reveal), "citation": s.citation,
+            "lexical_rank": s.lexical_rank, "semantic_rank": s.semantic_rank,
+        })).collect::<Vec<_>>(),
+        "citations": answer.citations.iter().map(|c| citation_view(&vault, c, body.reveal)).collect::<Vec<_>>(),
+    });
+    let local = json!({
+        "query_pseudonymized": pseudo, "embedder": index.embedder_info(),
+        "dense_error": index.dense_error, "search_ms": search_ms,
+        "answer": answer_view, "results": results,
+    });
+
+    let authorities = local_authorities(&index, &hits, &cites);
+    let authority_text: Vec<String> = authorities.iter().map(|c| c.text.clone()).collect();
+
+    // 2. Linkup: derive a public query, guard it, then call the real API.
+    let explicit = body.linkup_query.as_deref().map(str::trim).unwrap_or("");
+    let base = if explicit.is_empty() {
+        strip_vault_tokens(&pseudo)
+    } else {
+        explicit.to_string()
+    };
+    let linkup_query = build_linkup_query(&base, &authority_text, body.ground_query);
+    let budget = body
+        .budget_usd
+        .filter(|b| b.is_finite() && *b > 0.0)
+        .unwrap_or(ASK_DEFAULT_BUDGET_USD);
+
+    let linkup_view = if linkup_query.trim().is_empty() {
+        json!({
+            "ok": false, "skipped": true, "egress_blocked": true,
+            "error": "the question only contains protected values: add a public legal question or an explicit Linkup query",
+            "authorities": authority_text,
+        })
+    } else if let Err(e) = linkup::guard_text(&linkup_query, Some(&vault)) {
+        json!({
+            "ok": false, "skipped": true, "egress_blocked": true,
+            "error": format!("egress guard refused the Linkup query: {e:#}"),
+            "query": linkup_query, "authorities": authority_text,
+        })
+    } else {
+        let mut sreq = linkup::search_request(&linkup_query, &body.depth, &body.output_type);
+        if body.official_only {
+            sreq.include_domains = cite::OFFICIAL_DOMAINS
+                .iter()
+                .map(|d| d.to_string())
+                .collect();
+        }
+        if body.output_type == "structured" {
+            sreq.structured_output_schema = Some(linkup::answer_schema());
+            sreq.include_sources = Some(true);
+        }
+        sreq.max_results = body.max_results;
+        if let Err(e) = sreq.validate() {
+            return Err(bad(format!("Linkup request: {e}")));
+        }
+        let req_json = serde_json::to_value(&sreq).unwrap_or(Value::Null);
+        if let Err(e) = linkup::guard_json(&req_json, Some(&vault)) {
+            json!({
+                "ok": false, "skipped": true, "egress_blocked": true,
+                "error": format!("egress guard refused the Linkup request: {e:#}"),
+                "query": linkup_query,
+            })
+        } else {
+            let client = app.linkup_client(body.linkup_api_key.as_deref(), Some(budget))?;
+            let sent = json!({
+                "method": "POST",
+                "endpoint": format!("{}/search", client.base_url()),
+                "body": req_json,
+            });
+            match client.call(Op::Search, None, Some(&req_json)).await {
+                Ok(call) => {
+                    let mut verification = Value::Null;
+                    let mut verification_error: Option<String> = None;
+                    if body.verify_authorities && !authorities.is_empty() {
+                        let to_check: Vec<cite::Citation> =
+                            authorities.iter().take(6).cloned().collect();
+                        match cite::verify_all(to_check, &client, Some(&vault), 4).await {
+                            Ok(reports) => {
+                                verification = serde_json::to_value(reports).unwrap_or(Value::Null);
+                            }
+                            Err(e) => verification_error = Some(format!("{e:#}")),
+                        }
+                    }
+                    json!({
+                        "ok": true, "skipped": false, "query": linkup_query, "sent": sent,
+                        "answer": linkup::answer_text(&call.body),
+                        "sources": linkup_sources(&call.body),
+                        "raw": call.body, "status": call.status, "latency_ms": call.latency_ms,
+                        "attempts": call.attempts, "est_cost_usd": call.est_cost_usd,
+                        "total_est_cost_usd": client.spent(),
+                        "verification": verification, "verification_error": verification_error,
+                        "mock": app.mock_linkup,
+                    })
+                }
+                Err(e) => json!({
+                    "ok": false, "skipped": false, "query": linkup_query, "sent": sent,
+                    "error": e.to_string(), "est_cost_usd": client.spent(), "mock": app.mock_linkup,
+                }),
+            }
+        }
+    };
+
+    Ok(Json(json!({
+        "query": body.query, "local": local, "linkup": linkup_view,
+        "authorities": authority_text, "stale": stale, "budget_usd": budget,
+    })))
+}
+
 async fn search_eval(State(app): State<Shared>) -> ApiResult {
     let pass = app.unlocked()?;
     let vault = Vault::open_existing(&app.vault_path, &pass)?;
     let (index, stale) = built_index(&app).await?;
-    let gold: Vec<rag::GoldQuery> = serde_json::from_str(RAG_GOLD).map_err(|e| bad(e.to_string()))?;
+    let gold: Vec<rag::GoldQuery> =
+        serde_json::from_str(RAG_GOLD).map_err(|e| bad(e.to_string()))?;
     let mut rows = Vec::new();
     for mode in [Mode::Hybrid, Mode::Lexical, Mode::Semantic] {
         if mode == Mode::Semantic && !index.has_dense() {
             continue;
         }
-        rows.push(serde_json::to_value(rag::evaluate(&index, &gold, mode, |q| vault.pseudonymize(q)).await.map_err(|e| bad(format!("{e:#}")))?).unwrap_or(Value::Null));
+        rows.push(
+            serde_json::to_value(
+                rag::evaluate(&index, &gold, mode, |q| vault.pseudonymize(q))
+                    .await
+                    .map_err(|e| bad(format!("{e:#}")))?,
+            )
+            .unwrap_or(Value::Null),
+        );
     }
-    Ok(Json(json!({ "rows": rows, "stale": stale, "embedder": index.embedder_info(), "gold_queries": gold.len() })))
+    Ok(Json(
+        json!({ "rows": rows, "stale": stale, "embedder": index.embedder_info(), "gold_queries": gold.len() }),
+    ))
 }
 
 #[cfg(test)]
@@ -1040,11 +1624,34 @@ mod tests {
     fn upload_names_are_single_safe_components() {
         let mut taken = Vec::new();
         assert_eq!(safe_name("../../etc/passwd", &mut taken), "passwd");
-        assert_eq!(safe_name("C:\\Users\\x\\contrat.pdf", &mut taken), "contrat.pdf");
+        assert_eq!(
+            safe_name("C:\\Users\\x\\contrat.pdf", &mut taken),
+            "contrat.pdf"
+        );
         assert_eq!(safe_name("contrat.pdf", &mut taken), "contrat-2.pdf");
         assert_eq!(safe_name("..", &mut taken), "file-4");
         assert_eq!(safe_name(".hidden", &mut taken), "file-5");
         assert_eq!(safe_name("", &mut taken), "file-6");
+    }
+
+    #[test]
+    fn vault_tokens_never_enter_the_public_linkup_query() {
+        assert_eq!(
+            strip_vault_tokens("[PERSON_1] conteste l'article 1240 du Code civil"),
+            "conteste l'article 1240 du Code civil"
+        );
+        assert_eq!(strip_vault_tokens("[PERSON_1] [IBAN_2]"), "");
+        let auth = vec![
+            "article 1240 du Code civil".to_string(),
+            "article L. 442-1 du code de commerce".to_string(),
+        ];
+        let q = build_linkup_query("rupture brutale et article 1240 du Code civil", &auth, true);
+        assert!(q.contains("article L. 442-1 du code de commerce"));
+        assert_eq!(q.matches("article 1240").count(), 1, "already in question");
+        assert_eq!(
+            build_linkup_query("rupture brutale", &auth, false),
+            "rupture brutale"
+        );
     }
 
     #[test]

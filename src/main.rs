@@ -1,16 +1,25 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use lexshield::detector::Detector;
-use lexshield::{cite, ingest, legal, linkup, serve, vault::Vault};
+use linkup_safesearch::detector::Detector;
+use linkup_safesearch::{cite, ingest, legal, linkup, serve, vault::Vault};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser)]
-#[command(name = "lexshield", version, about = "Local-first PII shield for legal dossiers (xberg + GLiNER)")]
+#[command(
+    name = "linkup-safesearch",
+    version,
+    about = "Local-first PII shield for legal dossiers (xberg + GLiNER)"
+)]
 struct Cli {
     /// Vault passphrase (>= 12 chars). Prefer the environment variable: flags show up in `ps`.
-    #[arg(long, env = "LEXSHIELD_PASSPHRASE", hide_env_values = true, global = true)]
+    #[arg(
+        long,
+        env = "LINKUP_SAFESEARCH_PASSPHRASE",
+        hide_env_values = true,
+        global = true
+    )]
     passphrase: Option<String>,
 
     /// Encrypted vault holding token <-> original mappings.
@@ -24,15 +33,18 @@ struct Cli {
 #[derive(clap::Args, Clone)]
 struct DetectionArgs {
     /// Directory with the GLiNER2 PII model (tokenizer.json, config.json, model.safetensors).
-    /// Needs a build with `--features gliner2`. Default: ~/.lexshield/models/gliner2-pii if present.
-    #[arg(long, env = "LEXSHIELD_NER_DIR")]
+    /// Needs a build with `--features gliner2`. Default: ~/.linkup-safesearch/models/gliner2-pii if present.
+    #[arg(long, env = "LINKUP_SAFESEARCH_NER_DIR")]
     ner_dir: Option<PathBuf>,
     /// Optional LoRA adapter directory for the GLiNER2 model.
-    #[arg(long, env = "LEXSHIELD_LORA_DIR")]
+    #[arg(long, env = "LINKUP_SAFESEARCH_LORA_DIR")]
     lora_dir: Option<PathBuf>,
     /// xberg's deterministic regex categories, comma separated (`none` to switch the layer off).
     /// Available: email, phone, iban, credit_card, ip_address, date_of_birth, ssn, postal_code, swift_bic.
-    #[arg(long, default_value = "email,phone,iban,credit_card,ip_address,date_of_birth")]
+    #[arg(
+        long,
+        default_value = "email,phone,iban,credit_card,ip_address,date_of_birth"
+    )]
     regex: String,
     /// Switch the French identifier patterns off (phones, NIR, SIRET, RG numbers, plates).
     #[arg(long)]
@@ -62,7 +74,10 @@ impl DetectionArgs {
                 .split(',')
                 .map(|l| l.trim().to_string())
                 .map(|l| {
-                    if legal::XBERG_REGEX_CATEGORIES.iter().any(|(known, _)| *known == l) {
+                    if legal::XBERG_REGEX_CATEGORIES
+                        .iter()
+                        .any(|(known, _)| *known == l)
+                    {
                         Ok(l)
                     } else {
                         bail!("--regex: unknown category {l:?}")
@@ -72,16 +87,33 @@ impl DetectionArgs {
         };
         let mut overrides = serde_json::Map::new();
         for item in &self.labels {
-            let Some((label, mode)) = item.split_once('=') else { bail!("--label {item:?}: expected LABEL=MODE") };
-            overrides.insert(label.trim().to_string(), serde_json::Value::String(mode.trim().to_string()));
+            let Some((label, mode)) = item.split_once('=') else {
+                bail!("--label {item:?}: expected LABEL=MODE")
+            };
+            overrides.insert(
+                label.trim().to_string(),
+                serde_json::Value::String(mode.trim().to_string()),
+            );
         }
-        let labels = lexshield::detector::LabelPolicy::from_json(&serde_json::Value::Object(overrides))
-            .map_err(|e| anyhow::anyhow!("--label: {e}"))?;
-        Ok(legal::Layers { xberg_regex, french: !self.no_french, parties: true, ml: !self.no_ml, labels })
+        let labels = linkup_safesearch::detector::LabelPolicy::from_json(
+            &serde_json::Value::Object(overrides),
+        )
+        .map_err(|e| anyhow::anyhow!("--label: {e}"))?;
+        Ok(legal::Layers {
+            xberg_regex,
+            french: !self.no_french,
+            parties: true,
+            ml: !self.no_ml,
+            labels,
+        })
     }
 
     fn ocr_languages(&self) -> Vec<String> {
-        self.ocr_lang.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+        self.ocr_lang
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
     }
 
     /// The ML detector, when a model directory is given or installed in the default location.
@@ -92,7 +124,8 @@ impl DetectionArgs {
         if let Some(fixture) = &self.ner_fixture {
             return Ok(Some(Arc::new(Detector::from_fixture(fixture)?)));
         }
-        let default_dir = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".lexshield/models/gliner2-pii"));
+        let default_dir = std::env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join(".linkup-safesearch/models/gliner2-pii"));
         let dir = match (&self.ner_dir, default_dir) {
             (Some(d), _) => d.clone(),
             (None, Some(d)) if d.join("model.safetensors").exists() => d,
@@ -113,8 +146,8 @@ enum Command {
         /// Do not open the browser.
         #[arg(long)]
         no_open: bool,
-        /// Serve an offline MOCK of the Linkup API (synthetic answers) and use it for every call.
-        #[arg(long)]
+        /// Dev/test only: serve an offline MOCK of the Linkup API (synthetic answers).
+        #[arg(long, hide = true)]
         mock_linkup: bool,
         /// Linkup base URL (default https://api.linkup.so/v1).
         #[arg(long, env = "LINKUP_BASE_URL")]
@@ -125,10 +158,11 @@ enum Command {
         min_score: f32,
         #[arg(long, default_value_t = 512)]
         chunk_chars: usize,
-        /// Embedding model for search: an xberg preset (`multilingual` = multilingual-e5-base, `arctic-embed-m-v2.0`,
-        /// `qwen3-embedding-0.6b`, ...; needs a build with `--features embeddings`), `hash` for the offline
-        /// spelling-only fallback, or (tests) `concepts:<file.json>`. Default: `multilingual` when built in, else `hash`.
-        #[arg(long, env = "LEXSHIELD_EMBEDDER")]
+        /// Embedding model for search: `multilingual` (real multilingual-e5-base through Candle;
+        /// needs `--features embeddings`), `path:<dir>` for a local model directory, `hash` for the
+        /// offline spelling-only fallback, or (tests) `concepts:<file.json>`. Default: `multilingual`
+        /// when built in, else `hash`.
+        #[arg(long, env = "LINKUP_SAFESEARCH_EMBEDDER")]
         embedder: Option<String>,
         #[command(flatten)]
         detection: DetectionArgs,
@@ -136,7 +170,7 @@ enum Command {
     /// Load the search embedding model and check, with real vectors, that a French question lands closer to
     /// an English passage that answers it than to an unrelated one. Warms the model cache.
     EmbedCheck {
-        #[arg(long, env = "LEXSHIELD_EMBEDDER")]
+        #[arg(long, env = "LINKUP_SAFESEARCH_EMBEDDER")]
         embedder: Option<String>,
     },
     /// Measure detection quality: run a dossier through the pipeline and compare with a gold file
@@ -219,17 +253,22 @@ fn default_vault(cli: &Cli) -> PathBuf {
         return cli.vault.clone();
     }
     // `serve` keeps its vault out of the working directory by default.
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".lexshield/vault.xpii")).unwrap_or_else(|| cli.vault.clone())
+    std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".linkup-safesearch/vault.xpii"))
+        .unwrap_or_else(|| cli.vault.clone())
 }
 
 fn passphrase(cli: &Cli) -> Result<String> {
-    cli.passphrase.clone().context("set LEXSHIELD_PASSPHRASE (>= 12 characters)")
+    cli.passphrase
+        .clone()
+        .context("set LINKUP_SAFESEARCH_PASSPHRASE (>= 12 characters)")
 }
 
 /// Document parsers (PDF, Office) recurse deeply on hostile or large files. Tokio's default worker
 /// stack is 2 MiB; a PDF in a debug build overflowed it and aborted the whole server. 32 MiB costs
 /// virtual address space only.
 fn main() -> Result<()> {
+    let _ = dotenvy::dotenv();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(32 * 1024 * 1024)
@@ -240,16 +279,29 @@ fn main() -> Result<()> {
 async fn run() -> Result<()> {
     let cli = Cli::parse();
     match &cli.command {
-        Command::Ingest { inputs, out, ner_model, min_score, chunk_chars, terms, terms_file, detection } => {
+        Command::Ingest {
+            inputs,
+            out,
+            ner_model,
+            min_score,
+            chunk_chars,
+            terms,
+            terms_file,
+            detection,
+        } => {
             let pass = passphrase(&cli)?;
-            lexshield::vault::check_passphrase(&pass)?;
+            linkup_safesearch::vault::check_passphrase(&pass)?;
             #[cfg(not(feature = "gliner"))]
             if ner_model.is_some() {
                 bail!("--ner-model needs a build with `--features gliner`");
             }
-            let mut parsed = terms.iter().map(|t| legal::Term::parse(t)).collect::<Result<Vec<_>>>()?;
+            let mut parsed = terms
+                .iter()
+                .map(|t| legal::Term::parse(t))
+                .collect::<Result<Vec<_>>>()?;
             if let Some(path) = terms_file {
-                let content = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+                let content = std::fs::read_to_string(path)
+                    .with_context(|| format!("reading {}", path.display()))?;
                 parsed.extend(legal::Term::parse_file(&content)?);
             }
             let manifest = ingest::run(&ingest::IngestOptions {
@@ -270,35 +322,69 @@ async fn run() -> Result<()> {
                 let pii: usize = d.pii.values().sum();
                 println!(
                     "{}  {:<28} {} pii, {} chunks, langs {:?}, {} citation(s)",
-                    d.id, d.mime_type, pii, d.chunks, d.languages, d.citations.len()
+                    d.id,
+                    d.mime_type,
+                    pii,
+                    d.chunks,
+                    d.languages,
+                    d.citations.len()
                 );
-                let method = d.extraction.as_ref().map(|e| e.method.as_str()).unwrap_or("?");
+                let method = d
+                    .extraction
+                    .as_ref()
+                    .map(|e| e.method.as_str())
+                    .unwrap_or("?");
                 println!("      extraction: {method}; layers: {:?}", d.layer_counts);
             }
             for f in &manifest.failures {
                 eprintln!("{}  FAILED: {}", f.id, f.error);
             }
-            println!("-> {}/ (manifest.json, doc-*.md), vault {}", out.display(), cli.vault.display());
+            println!(
+                "-> {}/ (manifest.json, doc-*.md), vault {}",
+                out.display(),
+                cli.vault.display()
+            );
             if !manifest.failures.is_empty() {
                 std::process::exit(2);
             }
         }
-        Command::Serve { port, no_open, mock_linkup, linkup_base_url, linkup_api_key, min_score, chunk_chars, embedder, detection } => {
+        Command::Serve {
+            port,
+            no_open,
+            mock_linkup,
+            linkup_base_url,
+            linkup_api_key,
+            min_score,
+            chunk_chars,
+            embedder,
+            detection,
+        } => {
             let detector = detection.detector()?;
             match &detector {
                 Some(d) => println!("ML detector: {}", d.name()),
                 None => println!("ML detector: none (deterministic layers + known parties only)"),
             }
             let embedder = match embedder.as_deref() {
-                Some(spec) => lexshield::rag::Embedder::from_spec(spec)?,
-                None if cfg!(feature = "embeddings") => lexshield::rag::Embedder::from_spec(lexshield::rag::DEFAULT_PRESET)?,
-                None => lexshield::rag::Embedder::hashing(),
+                Some(spec) => linkup_safesearch::rag::Embedder::from_spec(spec)?,
+                None if cfg!(feature = "embeddings") => {
+                    linkup_safesearch::rag::Embedder::from_spec(
+                        linkup_safesearch::rag::DEFAULT_PRESET,
+                    )?
+                }
+                None => linkup_safesearch::rag::Embedder::hashing(),
             };
             let info = embedder.info();
-            println!("search embedder: {} ({}); multilingual: {}, semantic: {}", info.kind, info.model, info.multilingual, info.semantic);
-            let llm = lexshield::llm::LlmConfig::from_env();
+            println!(
+                "search embedder: {} ({}); multilingual: {}, semantic: {}",
+                info.kind, info.model, info.multilingual, info.semantic
+            );
+            let llm = linkup_safesearch::llm::LlmConfig::from_env();
             if let Some(l) = &llm {
-                println!("answer model available on request: {} ({}), only sanitized passages are sent, only when you pick it", l.model, l.endpoint());
+                println!(
+                    "answer model available on request: {} ({}), only sanitized passages are sent, only when you pick it",
+                    l.model,
+                    l.endpoint()
+                );
             }
             serve::serve(serve::ServeOptions {
                 embedder: Some(Arc::new(embedder)),
@@ -318,11 +404,20 @@ async fn run() -> Result<()> {
             .await?;
         }
         Command::EmbedCheck { embedder } => {
-            use lexshield::rag::{Embedder, Role};
-            let spec = embedder.as_deref().unwrap_or(if cfg!(feature = "embeddings") { lexshield::rag::DEFAULT_PRESET } else { "hash" });
+            use linkup_safesearch::rag::{Embedder, Role};
+            let spec = embedder
+                .as_deref()
+                .unwrap_or(if cfg!(feature = "embeddings") {
+                    linkup_safesearch::rag::DEFAULT_PRESET
+                } else {
+                    "hash"
+                });
             let e = Embedder::from_spec(spec)?;
             let info = e.info();
-            println!("embedder: {} ({}); declared multilingual: {}, semantic: {}", info.kind, info.model, info.multilingual, info.semantic);
+            println!(
+                "embedder: {} ({}); declared multilingual: {}, semantic: {}",
+                info.kind, info.model, info.multilingual, info.semantic
+            );
             let started = std::time::Instant::now();
             let q = e.embed(&["Quel est le délai pour notifier une violation de données personnelles à l'autorité ?".to_string()], Role::Query).await?;
             let docs = [
@@ -332,17 +427,34 @@ async fn run() -> Result<()> {
             let d = e.embed(&docs.map(String::from), Role::Passage).await?;
             let cos = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
             let (rel, unrel) = (cos(&q[0], &d[0]), cos(&q[0], &d[1]));
-            println!("dims {}; FR question vs EN answer: {rel:.3}; vs unrelated EN text: {unrel:.3}; {:?}", q[0].len(), started.elapsed());
+            println!(
+                "dims {}; FR question vs EN answer: {rel:.3}; vs unrelated EN text: {unrel:.3}; {:?}",
+                q[0].len(),
+                started.elapsed()
+            );
             if rel > unrel + 0.02 && info.multilingual {
-                println!("PASS: the model ranks the English answer above the unrelated text for a French question.");
+                println!(
+                    "PASS: the model ranks the English answer above the unrelated text for a French question."
+                );
             } else if info.multilingual {
-                bail!("FAIL: a multilingual model should rank the English answer above the unrelated text");
+                bail!(
+                    "FAIL: a multilingual model should rank the English answer above the unrelated text"
+                );
             } else {
-                println!("NOTE: this embedder is not multilingual; the cross-language check does not apply.");
+                println!(
+                    "NOTE: this embedder is not multilingual; the cross-language check does not apply."
+                );
             }
         }
-        Command::Eval { inputs, gold, terms_file, min_score, detection } => {
-            let gold: lexshield::eval::Gold = serde_json::from_str(&std::fs::read_to_string(gold)?).context("gold file")?;
+        Command::Eval {
+            inputs,
+            gold,
+            terms_file,
+            min_score,
+            detection,
+        } => {
+            let gold: linkup_safesearch::eval::Gold =
+                serde_json::from_str(&std::fs::read_to_string(gold)?).context("gold file")?;
             let terms = match terms_file {
                 Some(path) => legal::Term::parse_file(&std::fs::read_to_string(path)?)?,
                 None => Vec::new(),
@@ -362,8 +474,12 @@ async fn run() -> Result<()> {
                 ocr_languages: detection.ocr_languages(),
             })
             .await?;
-            let outs: Vec<&str> = manifest.documents.iter().map(|d| d.sanitized.as_str()).collect();
-            let r = lexshield::eval::evaluate(&gold, &outs);
+            let outs: Vec<&str> = manifest
+                .documents
+                .iter()
+                .map(|d| d.sanitized.as_str())
+                .collect();
+            let r = linkup_safesearch::eval::evaluate(&gold, &outs);
             println!("{}", serde_json::to_string_pretty(&r)?);
             if !r.leaked.is_empty() {
                 std::process::exit(4);
@@ -378,7 +494,11 @@ async fn run() -> Result<()> {
                 text = std::fs::read_to_string(file).with_context(|| format!("reading {file}"))?;
             }
             let (restored, stats) = vault.rehydrate(&text);
-            eprintln!("{} token(s) restored, {} unknown", stats.restored, stats.unknown_tokens.len());
+            eprintln!(
+                "{} token(s) restored, {} unknown",
+                stats.restored,
+                stats.unknown_tokens.len()
+            );
             if *strict && !stats.unknown_tokens.is_empty() {
                 bail!("unknown tokens: {}", stats.unknown_tokens.join(", "));
             }
@@ -394,7 +514,12 @@ async fn run() -> Result<()> {
                 println!("no match");
             }
             for m in found {
-                println!("{:<18} {:<14} {}", m.token, m.category.unwrap_or_default(), m.original);
+                println!(
+                    "{:<18} {:<14} {}",
+                    m.token,
+                    m.category.unwrap_or_default(),
+                    m.original
+                );
             }
         }
         Command::Forget { queries, yes } => {
@@ -403,7 +528,10 @@ async fn run() -> Result<()> {
             let mut matches = Vec::new();
             for q in queries {
                 for m in vault.find(q) {
-                    if !matches.iter().any(|seen: &xberg::text::redaction::SubjectMatch| seen.token == m.token) {
+                    if !matches
+                        .iter()
+                        .any(|seen: &xberg::text::redaction::SubjectMatch| seen.token == m.token)
+                    {
                         matches.push(m);
                     }
                 }
@@ -416,15 +544,28 @@ async fn run() -> Result<()> {
                 println!("{:<18} {}", m.token, m.original);
             }
             if !*yes {
-                println!("dry run: {} mapping(s) would be erased; re-run with --yes", matches.len());
+                println!(
+                    "dry run: {} mapping(s) would be erased; re-run with --yes",
+                    matches.len()
+                );
                 return Ok(());
             }
             let removed: usize = queries.iter().map(|q| vault.forget(q).len()).sum();
             vault.save(&cli.vault, &pass)?;
-            println!("erased {removed} mapping(s); sanitized files keep their (now unresolvable) tokens");
+            println!(
+                "erased {removed} mapping(s); sanitized files keep their (now unresolvable) tokens"
+            );
         }
-        Command::Cite { file, dry_run, out, concurrency, linkup_api_key, linkup_base_url } => {
-            let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+        Command::Cite {
+            file,
+            dry_run,
+            out,
+            concurrency,
+            linkup_api_key,
+            linkup_base_url,
+        } => {
+            let text = std::fs::read_to_string(file)
+                .with_context(|| format!("reading {}", file.display()))?;
             let citations = cite::extract(&text);
             if citations.is_empty() {
                 println!("no legal citation found");
@@ -434,7 +575,11 @@ async fn run() -> Result<()> {
                 for c in &citations {
                     println!("{}", serde_json::to_string_pretty(&cite::build_request(c))?);
                 }
-                println!("{} request(s) would be sent to {}", citations.len(), cite::LINKUP_ENDPOINT);
+                println!(
+                    "{} request(s) would be sent to {}",
+                    citations.len(),
+                    cite::LINKUP_ENDPOINT
+                );
                 return Ok(());
             }
             let key = linkup_api_key.clone().context("set LINKUP_API_KEY")?;
@@ -444,7 +589,8 @@ async fn run() -> Result<()> {
                 _ => None,
             };
             let client = linkup::Client::new(&key, linkup_base_url.as_deref())?;
-            let reports = cite::verify_all(citations, &client, vault.as_ref(), *concurrency).await?;
+            let reports =
+                cite::verify_all(citations, &client, vault.as_ref(), *concurrency).await?;
             for r in &reports {
                 println!(
                     "{:<13} {:<10} {}",
@@ -453,11 +599,22 @@ async fn run() -> Result<()> {
                     r.citation.text
                 );
                 if r.verdict == cite::Verdict::Error {
-                    println!("{:<24}{}", "", r.evidence.as_deref().unwrap_or("request failed"));
+                    println!(
+                        "{:<24}{}",
+                        "",
+                        r.evidence.as_deref().unwrap_or("request failed")
+                    );
                 }
             }
-            let ok = reports.iter().filter(|r| r.verdict == cite::Verdict::Verified).count();
-            println!("{ok}/{} verified; report -> {}", reports.len(), out.display());
+            let ok = reports
+                .iter()
+                .filter(|r| r.verdict == cite::Verdict::Verified)
+                .count();
+            println!(
+                "{ok}/{} verified; report -> {}",
+                reports.len(),
+                out.display()
+            );
             if ok != reports.len() {
                 std::process::exit(3);
             }

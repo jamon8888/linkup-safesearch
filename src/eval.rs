@@ -31,7 +31,10 @@ pub struct EvalReport {
 }
 
 fn norm(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 pub fn evaluate(gold: &Gold, sanitized_docs: &[&str]) -> EvalReport {
@@ -42,7 +45,13 @@ pub fn evaluate(gold: &Gold, sanitized_docs: &[&str]) -> EvalReport {
     };
     let leaked: Vec<String> = gold.pii.iter().filter(|v| present(v)).cloned().collect();
     let lost: Vec<String> = gold.keep.iter().filter(|v| !present(v)).cloned().collect();
-    let ratio = |part: usize, total: usize| if total == 0 { 0.0 } else { part as f64 / total as f64 };
+    let ratio = |part: usize, total: usize| {
+        if total == 0 {
+            0.0
+        } else {
+            part as f64 / total as f64
+        }
+    };
     EvalReport {
         pii_total: gold.pii.len(),
         recall: 1.0 - ratio(leaked.len(), gold.pii.len()),
@@ -60,12 +69,26 @@ mod tests {
     #[test]
     fn leak_and_over_redaction_are_measured_separately() {
         let gold = Gold {
-            pii: vec!["Jean Dupont".into(), "FR76 3000".into(), "06 12 34 56 78".into()],
-            keep: vec!["article 1240 du Code civil".into(), "Paris".into(), "SERVICES".into()],
+            pii: vec![
+                "Jean Dupont".into(),
+                "FR76 3000".into(),
+                "06 12 34 56 78".into(),
+            ],
+            keep: vec![
+                "article 1240 du Code civil".into(),
+                "Paris".into(),
+                "SERVICES".into(),
+            ],
         };
-        let out = ["[PERSON_1] paie sur [IBAN_1]. Tel 06  12 34 56 78. Voir l'Article 1240 du code civil à Paris."];
+        let out = [
+            "[PERSON_1] paie sur [IBAN_1]. Tel 06  12 34 56 78. Voir l'Article 1240 du code civil à Paris.",
+        ];
         let r = evaluate(&gold, &out);
-        assert_eq!(r.leaked, vec!["06 12 34 56 78".to_string()], "whitespace and case are normalised");
+        assert_eq!(
+            r.leaked,
+            vec!["06 12 34 56 78".to_string()],
+            "whitespace and case are normalised"
+        );
         assert!((r.recall - 2.0 / 3.0).abs() < 1e-9);
         assert_eq!(r.lost, vec!["SERVICES".to_string()]);
         assert!((r.over_redaction - 1.0 / 3.0).abs() < 1e-9);
@@ -73,7 +96,13 @@ mod tests {
 
     #[test]
     fn empty_gold_is_neutral() {
-        let r = evaluate(&Gold { pii: vec![], keep: vec![] }, &["x"]);
+        let r = evaluate(
+            &Gold {
+                pii: vec![],
+                keep: vec![],
+            },
+            &["x"],
+        );
         assert_eq!((r.recall, r.over_redaction), (1.0, 0.0));
     }
 }
