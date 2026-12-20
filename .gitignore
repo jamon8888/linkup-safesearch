@@ -1,0 +1,6 @@
+/target
+/out
+.DS_Store
+*.xpii
+*.xpii.tmp
+.env

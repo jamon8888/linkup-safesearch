@@ -1,0 +1,7 @@
+# parties du dossier
+PERSON=Jean Dupont
+PERSON=Marie Curie
+PERSON=Dupont
+PERSON=Curie
+ORG=ACME Logistique
+ADDRESS=12 rue de la Paix

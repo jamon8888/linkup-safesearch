@@ -1,0 +1,902 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lexshield</title>
+<style>
+:root{--bg:#f6f5f1;--panel:#fff;--ink:#1d1d1b;--mute:#6b6a64;--line:#dedcd3;--accent:#1f5f4a;--accent-ink:#fff;
+--party:#2457a6;--french:#0d7a6a;--regex:#a8650a;--ml:#7a3fb0;--none:#777;--bad:#b3261e;--good:#1b7a3d;--warn:#946200;
+--chip-bg:#eef0f4;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--panel:#1f1f1d;--ink:#ecebe6;--mute:#9a998f;--line:#35342f;--accent:#4fb08f;--accent-ink:#0b1b15;
+--party:#7aa7f0;--french:#4cc2b0;--regex:#e0a04a;--ml:#c19af0;--none:#999;--bad:#f2766d;--good:#5fd08a;--warn:#e0b64a;--chip-bg:#2a2a27}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header h1{font-size:16px;margin:0;letter-spacing:.2px}
+header .sub{color:var(--mute);font-size:12px}
+nav{display:flex;gap:4px;margin-left:auto}
+nav button{background:none;border:1px solid transparent;border-radius:6px;padding:6px 12px;color:var(--mute);cursor:pointer;font:inherit}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--line);background:var(--bg)}
+main{max-width:1280px;margin:0 auto;padding:16px 20px 60px}
+.banner{padding:8px 14px;border-radius:6px;margin-bottom:12px;font-size:13px}
+.banner.mock{background:#fde7a8;color:#4a3500;border:2px solid #d9a400;font-weight:600}
+.banner.info{background:var(--chip-bg);border:1px solid var(--line)}
+.banner.err{background:#fbe4e2;color:#7a1610;border:1px solid #e6a8a3}
+@media (prefers-color-scheme:dark){.banner.err{background:#3a1b19;color:#f6bcb7;border-color:#6e332e}}
+.grid{display:grid;grid-template-columns:340px 1fr;gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+.card h2{font-size:13px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute);font-weight:600}
+.card h3{font-size:14px;margin:12px 0 6px}
+button.primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:6px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+button.secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 12px;font:inherit;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+input[type=text],input[type=password],input[type=number],select,textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit}
+textarea{font-family:var(--mono);font-size:12px;min-height:90px;resize:vertical}
+label.row{display:flex;gap:8px;align-items:flex-start;margin:4px 0;font-size:13px}
+label.row small{color:var(--mute);display:block}
+.drop{border:2px dashed var(--line);border-radius:8px;padding:18px;text-align:center;color:var(--mute);cursor:pointer}
+.drop.over{border-color:var(--accent);color:var(--ink)}
+.files{margin:8px 0 0;padding:0;list-style:none;font-size:12px;max-height:130px;overflow:auto}
+.files li{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+.badge{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:600;border:1px solid var(--line);background:var(--chip-bg);color:var(--ink);white-space:nowrap}
+.badge.party{color:var(--party);border-color:var(--party)}.badge.french{color:var(--french);border-color:var(--french)}
+.badge.regex{color:var(--regex);border-color:var(--regex)}.badge.ml{color:var(--ml);border-color:var(--ml)}
+.badge.none{color:var(--none)}.badge.ok{color:var(--good);border-color:var(--good)}.badge.warn{color:var(--warn);border-color:var(--warn)}.badge.bad{color:var(--bad);border-color:var(--bad)}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.4px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12px}
+.txt{white-space:pre-wrap;word-break:break-word;font-family:var(--mono);font-size:12.5px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;max-height:340px;overflow:auto}
+.chip{border-radius:4px;padding:0 4px;font-weight:600;border:1px solid currentColor;background:var(--chip-bg);cursor:default}
+.chip.party{color:var(--party)}.chip.french{color:var(--french)}.chip.regex{color:var(--regex)}.chip.ml{color:var(--ml)}.chip.none{color:var(--none)}
+.chip.review{border-style:dashed}
+.chip.orig{font-weight:500;color:var(--ink);background:transparent;border-style:solid}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:900px){.two{grid-template-columns:1fr}}
+.steps{display:grid;gap:4px;font-size:12.5px}
+.step{display:grid;grid-template-columns:70px 64px 1fr;gap:8px;align-items:center}
+.bar{height:8px;border-radius:4px;background:var(--accent);min-width:2px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:70px}
+.bars div{flex:1;background:var(--ml);border-radius:2px 2px 0 0;min-height:1px;position:relative}
+.bars div span{position:absolute;top:-14px;left:0;right:0;text-align:center;font-size:10px;color:var(--mute)}
+.axis{display:flex;gap:3px;font-size:10px;color:var(--mute)}.axis span{flex:1;text-align:center}
+.hbar{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12.5px}
+.hbar .lab{width:215px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .track{flex:1;background:var(--chip-bg);border-radius:4px;height:12px}
+.hbar .fill{height:12px;border-radius:4px}.hbar .val{width:120px;flex:none;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.kpis{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.kpi{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-width:110px}
+.kpi b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.kpi span{font-size:11px;color:var(--mute)}
+details{margin:6px 0}summary{cursor:pointer;font-weight:600}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin:6px 0}
+.hidden{display:none!important}
+.blur{filter:blur(5px);user-select:none}.reveal .blur{filter:none;user-select:auto}
+.note{color:var(--mute);font-size:12px}
+pre.json{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;max-height:380px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-word}
+.bar-wrap{height:8px;border-radius:4px;background:var(--chip-bg);margin-top:8px;overflow:hidden}.bar-wrap .bar{height:8px}
+mark.cite{background:#ffe48a;color:#2b2100;border-radius:3px;padding:0 2px}
+@media (prefers-color-scheme:dark){mark.cite{background:#6b5410;color:#fff3c4}}
+sup.cn{font-weight:700;color:var(--accent);cursor:pointer;padding:0 1px}
+.hit{border:1px solid var(--line);border-radius:6px;padding:10px;margin:8px 0;background:var(--bg)}
+.hit .txt{max-height:220px;margin-top:6px}
+.lab-group{margin:8px 0 2px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;color:var(--mute)}
+.lab-row{display:grid;grid-template-columns:1fr 86px;gap:8px;align-items:center;margin:2px 0;font-size:12.5px}
+.lab-row select{padding:2px 4px;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>lexshield</h1>
+  <span class="sub" id="hdr-status">…</span>
+  <nav role="tablist" id="tabs">
+    <button role="tab" data-tab="dossier" aria-selected="true">Dossier</button>
+    <button role="tab" data-tab="search" aria-selected="false">Search</button>
+    <button role="tab" data-tab="vault" aria-selected="false">Vault</button>
+    <button role="tab" data-tab="cite" aria-selected="false">Citations</button>
+    <button role="tab" data-tab="lab" aria-selected="false">Research lab</button>
+  </nav>
+</header>
+<main>
+  <div id="banners"></div>
+  <div id="unlock" class="card hidden">
+    <h2>Unlock the vault</h2>
+    <p class="note">The vault maps every token back to the original value. It is encrypted with your passphrase (12 characters minimum) and stored on this machine only. The passphrase stays in this server's memory for the session; a new vault is created if none exists.</p>
+    <div style="display:flex;gap:8px;max-width:520px"><input type="password" id="pass" placeholder="passphrase" autocomplete="off"><button class="primary" id="unlock-btn">Unlock</button></div>
+    <div id="unlock-msg" class="note" style="margin-top:6px"></div>
+  </div>
+
+  <!-- ===== Dossier ===== -->
+  <section id="tab-dossier">
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>1 · Files</h2>
+          <div class="drop" id="drop" tabindex="0">Drop files or a folder here<br><span class="note">or choose below · several files at once</span></div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="secondary" id="pick-files">Files…</button>
+            <button class="secondary" id="pick-dir">Folder…</button>
+            <button class="secondary" id="clear-files">Clear</button>
+          </div>
+          <input type="file" id="in-files" multiple class="hidden">
+          <input type="file" id="in-dir" webkitdirectory class="hidden">
+          <ul class="files" id="file-list"></ul>
+          <p class="note" id="formats"></p>
+        </div>
+        <div class="card">
+          <h2>2 · Known parties</h2>
+          <p class="note">One <span class="mono">LABEL=value</span> per line. Names and companies the lawyer already knows are hidden with certainty, whatever the models do.</p>
+          <textarea id="terms" placeholder='PERSON=Jean Dupont'></textarea>
+        </div>
+        <div class="card">
+          <h2>3 · Detection layers</h2>
+          <p class="note">Every layer feeds the same redaction pass. Switch them off to see what each one is worth.</p>
+          <h3 style="margin-top:4px">xberg deterministic regex</h3>
+          <div id="regex-list"></div>
+          <h3>French identifier patterns</h3>
+          <label class="row"><input type="checkbox" id="l-french" checked><span>Phones, NIR, SIREN/SIRET, RG numbers, plates, birth dates<small id="french-labels" class="mono"></small></span></label>
+          <h3>Known parties</h3>
+          <label class="row"><input type="checkbox" id="l-parties" checked><span>Terms from step 2</span></label>
+          <h3>ML detector</h3>
+          <label class="row"><input type="checkbox" id="l-ml" checked><span id="ml-label">…</span></label>
+          <details id="label-box"><summary>Per-label handling (<span id="label-count">42</span> model labels)</summary>
+            <p class="note">For each label the model was trained on: <b>redact</b> replaces it by a token; <b>observe</b> counts it and lists it but leaves it in the text; <b>off</b> ignores it. This model has <b>no organization, company or court label</b>: company names are covered by the known parties in step 2 only.</p>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+              <button class="secondary" type="button" data-bulk="default">Defaults</button>
+              <button class="secondary" type="button" data-bulk="redact">All redact</button>
+              <button class="secondary" type="button" data-bulk="observe">All observe</button>
+              <button class="secondary" type="button" data-bulk="off">All off</button>
+            </div>
+            <div id="label-list"></div>
+          </details>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="primary" id="run" disabled>Pseudonymize files</button>
+          <button class="secondary" id="run-sample">Try the sample dossier</button>
+        </div>
+        <p class="note" id="run-msg"></p>
+      </div>
+      <div id="results"><div class="card note">Results appear here: what was extracted and how, what was detected and by which layer, and the pseudonymized text.</div></div>
+    </div>
+  </section>
+
+  <!-- ===== Search ===== -->
+  <section id="tab-search" class="hidden">
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Corpus &amp; index</h2>
+          <p class="note">Search runs on the <b>pseudonymized</b> corpus only: chunks, keyword index and embeddings never see an original value. A query typed with a real name is pseudonymized with the vault first.</p>
+          <div id="s-embedder"></div>
+          <ul class="files" id="s-docs" style="max-height:170px"></ul>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button class="primary" id="s-build">Build index</button>
+            <button class="secondary" id="s-sample">Load sample corpus</button>
+            <button class="secondary" id="s-clear">Clear</button>
+          </div>
+          <div class="bar-wrap hidden" id="s-prog"><div class="bar" id="s-prog-bar" style="width:0"></div></div>
+          <p class="note" id="s-msg"></p>
+          <p class="note">Documents you pseudonymize in the Dossier tab are added here automatically; rebuild the index after adding some.</p>
+        </div>
+        <div class="card">
+          <h2>Retrieval check</h2>
+          <p class="note">Nine labelled queries (FR, EN, ES, cross-language, one with a real name) against the sample corpus. Needs the sample corpus loaded.</p>
+          <button class="secondary" id="s-eval">Run retrieval eval</button>
+          <div id="s-eval-out" style="margin-top:8px"></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h2>Ask the corpus</h2>
+          <div style="display:flex;gap:8px"><input type="text" id="s-q" placeholder="Que dit-on de la rupture brutale d'une relation commerciale ?"><button class="primary" id="s-go">Search</button></div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;align-items:center;font-size:13px">
+            <label>mode <select id="s-mode" style="width:auto"><option value="hybrid">hybrid (BM25 + dense, RRF)</option><option value="lexical">lexical (BM25)</option><option value="semantic">semantic (dense)</option></select></label>
+            <label>answer <select id="s-answer" style="width:auto"><option value="extractive">extractive (verbatim quotes)</option><option value="none">passages only</option></select></label>
+            <label>results <input type="number" id="s-k" value="6" min="1" max="20" style="width:64px;display:inline-block"></label>
+            <label class="row" style="margin:0"><input type="checkbox" id="s-reveal"><span>show original values</span></label>
+          </div>
+          <p class="note" id="s-llm-note"></p>
+        </div>
+        <div id="s-out"><div class="card note">Results appear here: the answer with numbered citations (each one re-read from the source text and checked), then the passages with their lexical and semantic ranks.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Vault ===== -->
+  <section id="tab-vault" class="hidden">
+    <div class="two">
+      <div class="card">
+        <h2>Find / forget a person</h2>
+        <p class="note">One identifier per line (name, e-mail, phone, IBAN…). A person is several entries: list every identifier, check the preview, then erase.</p>
+        <textarea id="v-queries" placeholder="marie curie&#10;marie.curie@labo.fr"></textarea>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="secondary" id="v-find">Find</button><button class="secondary" id="v-forget">Erase matches…</button></div>
+        <div id="v-out" style="margin-top:10px"></div>
+      </div>
+      <div class="card">
+        <h2>Rehydrate a text</h2>
+        <p class="note">Paste a model's answer containing tokens such as <span class="mono">[PERSON_1]</span>. Restored values are highlighted; tokens the vault no longer knows stay visible.</p>
+        <textarea id="r-text"></textarea>
+        <div style="margin-top:8px"><button class="secondary" id="r-go">Rehydrate</button></div>
+        <div id="r-out" style="margin-top:10px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Citations ===== -->
+  <section id="tab-cite" class="hidden">
+    <div class="card">
+      <h2>Verify legal citations through Linkup</h2>
+      <p class="note">Only the public citation (e.g. “article 1240 du Code civil”) leaves this machine, never document text. Every query passes the vault's egress guard first. “Verified” requires an official-domain URL.</p>
+      <textarea id="c-text" style="min-height:120px" placeholder="Paste text, or use the pseudonymized dossier"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
+        <button class="secondary" id="c-fill">Use the pseudonymized dossier</button>
+        <button class="secondary" id="c-dry">Preview requests</button>
+        <button class="primary" id="c-go">Verify with Linkup</button>
+        <input type="password" id="c-key" placeholder="Linkup API key (or set LINKUP_API_KEY)" style="max-width:320px" autocomplete="off">
+      </div>
+      <div id="c-out" style="margin-top:12px"></div>
+    </div>
+  </section>
+
+  <!-- ===== Research lab ===== -->
+  <section id="tab-lab" class="hidden">
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Experiment</h2>
+          <p class="note">Questions × arms. Questions must contain no client data: they are checked against the vault before anything is sent.</p>
+          <textarea id="x-questions" style="min-height:120px"></textarea>
+          <h3>Arms</h3>
+          <div id="x-arms"></div>
+          <h3>Options</h3>
+          <label class="row"><input type="checkbox" id="x-official"><span>Restrict to official legal domains</span></label>
+          <label class="row"><input type="checkbox" id="x-ground"><span>Grounding check<small>/fetch up to 2 official URLs per run, look for the authority's number</small></span></label>
+          <label class="row"><input type="checkbox" id="x-batch"><span>Compare /tasks batch with concurrent calls</span></label>
+          <label class="row" style="align-items:center"><span>Budget (USD)</span><input type="number" id="x-budget" value="1" min="0" step="0.05" style="width:90px"></label>
+          <div class="note" id="x-estimate"></div>
+          <input type="password" id="x-key" placeholder="Linkup API key (or set LINKUP_API_KEY)" style="margin-top:8px" autocomplete="off">
+          <div style="margin-top:10px"><button class="primary" id="x-run">Run experiment</button></div>
+          <div class="note" id="x-msg" style="margin-top:6px"></div>
+        </div>
+        <div class="card">
+          <h2>API explorer</h2>
+          <select id="e-op"></select>
+          <input type="text" id="e-id" placeholder="id (for *_get operations)" style="margin-top:6px">
+          <textarea id="e-body" style="min-height:150px;margin-top:6px"></textarea>
+          <div style="margin-top:8px"><button class="secondary" id="e-go">Send</button></div>
+          <div id="e-out" style="margin-top:8px"></div>
+        </div>
+      </div>
+      <div id="x-results"><div class="card note">The report appears here: latency, estimated cost, sources, share of official sources per arm.</div></div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const TOKEN = "__LEXSHIELD_TOKEN__";
+const SAMPLE_PARTIES = `__SAMPLE_PARTIES__`;
+
+// ---------------------------------------------------------------- helpers
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "style") el.style.cssText = v;
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+async function api(path, opts = {}) {
+  const init = { method: opts.method || "GET", headers: { "X-Lexshield-Token": TOKEN } };
+  if (opts.json !== undefined) { init.method = "POST"; init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.json); }
+  if (opts.body) { init.method = "POST"; init.body = opts.body; }
+  const res = await fetch("/api" + path, init);
+  let data = null;
+  try { data = await res.json(); } catch (_) {}
+  if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+  return data;
+}
+const fmtMs = ms => ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : ms + " ms";
+const fmtUsd = x => "$" + (x < 0.01 ? x.toFixed(4) : x.toFixed(3));
+const pct = x => (x * 100).toFixed(0) + "%";
+const LAYER_CLASS = { "known-party": "party", "french-pattern": "french", "xberg-regex": "regex", "ml": "ml" };
+const LAYER_LABEL = { "known-party": "known party", "french-pattern": "french pattern", "xberg-regex": "xberg regex", "ml": "ML", "unattributed": "unattributed" };
+const LAYER_COLOR = { "known-party": "var(--party)", "french-pattern": "var(--french)", "xberg-regex": "var(--regex)", "ml": "var(--ml)", "unattributed": "var(--none)" };
+function layerBadge(l) { return h("span", { class: "badge " + (LAYER_CLASS[l] || "none") }, LAYER_LABEL[l] || l); }
+function showError(msg) { const b = h("div", { class: "banner err" }, msg); const box = $("#banners"); box.append(b); setTimeout(() => b.remove(), 12000); }
+
+const state = { status: null, files: [], docs: [], reveal: false };
+
+// ---------------------------------------------------------------- tabs & status
+for (const b of document.querySelectorAll("#tabs button")) {
+  b.addEventListener("click", () => {
+    for (const x of document.querySelectorAll("#tabs button")) x.setAttribute("aria-selected", x === b ? "true" : "false");
+    for (const s of document.querySelectorAll("main > section")) s.classList.toggle("hidden", s.id !== "tab-" + b.dataset.tab);
+  });
+}
+
+async function refreshStatus() {
+  const s = await api("/status");
+  state.status = s;
+  $("#hdr-status").textContent = `v${s.version} · ${s.unlocked ? "vault unlocked (" + (s.vault_entries ?? 0) + " entries)" : "vault locked"} · 127.0.0.1 only`;
+  $("#unlock").classList.toggle("hidden", s.unlocked);
+  $("#run").disabled = !s.unlocked || state.files.length === 0;
+  $("#run-sample").disabled = !s.unlocked;
+  clear($("#banners"));
+  if (s.mock_linkup) $("#banners").append(h("div", { class: "banner mock" }, "MOCK LINKUP API — answers are synthetic and generated locally. Latency, cost and sources below prove the harness works; they say nothing about Linkup."));
+  $("#formats").textContent = "Formats: " + s.formats.join(", ") + ". OCR: " + (s.ocr_built ? "built in (" + s.ocr_languages.join("+") + ")" : "not built into this binary (scanned pages yield no text; rebuild with --features ocr)") + ".";
+  $("#ml-label").textContent = s.detector ? "ML detector: " + s.detector : "No ML detector loaded (needs a build with --features gliner2 and a model directory). The deterministic layers and known parties run without it.";
+  $("#l-ml").disabled = !s.detector;
+  if (!s.detector) $("#l-ml").checked = false;
+  $("#french-labels").textContent = s.layers.french_patterns.join(", ");
+  renderSearchStatus(s);
+  return s;
+}
+
+$("#unlock-btn").addEventListener("click", async () => {
+  try { await api("/unlock", { json: { passphrase: $("#pass").value } }); $("#pass").value = ""; $("#unlock-msg").textContent = ""; await refreshStatus(); }
+  catch (e) { $("#unlock-msg").textContent = e.message; }
+});
+$("#pass").addEventListener("keydown", e => { if (e.key === "Enter") $("#unlock-btn").click(); });
+
+// ---------------------------------------------------------------- layers UI
+function buildLayerUi(status) {
+  const box = clear($("#regex-list"));
+  for (const c of status.layers.xberg_regex) {
+    box.append(h("label", { class: "row" }, h("input", { type: "checkbox", "data-regex": c.label, checked: c.default }), h("span", {}, h("span", { class: "mono" }, c.label), h("small", {}, c.description))));
+  }
+}
+function buildLabelUi(status) {
+  const box = clear($("#label-list"));
+  const labels = status.layers.ml_labels || [];
+  $("#label-count").textContent = labels.length;
+  let group = null;
+  for (const l of labels) {
+    if (l.group !== group) { group = l.group; box.append(h("div", { class: "lab-group" }, group)); }
+    const sel = h("select", { "data-label": l.label, "data-default": l.default, title: l.description },
+      ["redact", "observe", "off"].map(m => h("option", { value: m, selected: m === l.default }, m)));
+    box.append(h("div", { class: "lab-row" }, h("span", { title: l.description }, h("span", { class: "mono" }, l.label), " ", h("span", { class: "note" }, "→ " + l.token)), sel));
+  }
+}
+for (const b of document.querySelectorAll("[data-bulk]")) {
+  b.addEventListener("click", () => {
+    for (const sel of document.querySelectorAll("[data-label]")) sel.value = b.dataset.bulk === "default" ? sel.dataset.default : b.dataset.bulk;
+  });
+}
+function readLayers() {
+  return {
+    labels: Object.fromEntries([...document.querySelectorAll("[data-label]")].map(s => [s.dataset.label, s.value])),
+    xberg_regex: [...document.querySelectorAll("[data-regex]")].filter(i => i.checked).map(i => i.dataset.regex),
+    french: $("#l-french").checked,
+    parties: $("#l-parties").checked,
+    ml: $("#l-ml").checked && !$("#l-ml").disabled,
+  };
+}
+
+// ---------------------------------------------------------------- files
+function renderFiles() {
+  const ul = clear($("#file-list"));
+  for (const f of state.files) ul.append(h("li", {}, h("span", {}, f.name), h("span", { class: "note" }, (f.size / 1024).toFixed(0) + " KB")));
+  $("#run").disabled = !(state.status && state.status.unlocked) || state.files.length === 0;
+}
+function addFiles(list) {
+  for (const f of list) if (!f.name.startsWith(".")) state.files.push(f);
+  renderFiles();
+}
+async function readEntry(entry, out) {
+  if (entry.isFile) { await new Promise(res => entry.file(f => { out.push(f); res(); }, res)); }
+  else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const e of batch) await readEntry(e, out);
+    }
+  }
+}
+const drop = $("#drop");
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", async e => {
+  e.preventDefault(); drop.classList.remove("over");
+  const out = [];
+  const items = [...(e.dataTransfer.items || [])];
+  if (items.length && items[0].webkitGetAsEntry) { for (const it of items) { const en = it.webkitGetAsEntry(); if (en) await readEntry(en, out); } }
+  else out.push(...e.dataTransfer.files);
+  addFiles(out);
+});
+drop.addEventListener("click", () => $("#in-files").click());
+$("#pick-files").addEventListener("click", () => $("#in-files").click());
+$("#pick-dir").addEventListener("click", () => $("#in-dir").click());
+$("#in-files").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+$("#in-dir").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+$("#clear-files").addEventListener("click", () => { state.files = []; renderFiles(); });
+
+// ---------------------------------------------------------------- running
+async function runIngest(sample) {
+  const btns = [$("#run"), $("#run-sample")];
+  btns.forEach(b => b.disabled = true);
+  $("#run-msg").textContent = "Working… extraction, detection, pseudonymization";
+  try {
+    const layers = readLayers();
+    let res;
+    if (sample) {
+      $("#terms").value = SAMPLE_PARTIES; // the gold file is written for these parties: never mix in other terms
+      res = await api("/ingest-sample", { json: { terms: $("#terms").value, layers } });
+    } else {
+      const fd = new FormData();
+      fd.append("terms", $("#terms").value);
+      fd.append("layers", JSON.stringify(layers));
+      for (const f of state.files) fd.append("file", f, f.name);
+      res = await api("/ingest", { body: fd });
+    }
+    state.docs = res.documents;
+    renderResults(res, sample);
+    $("#run-msg").textContent = `${res.documents.length} document(s) processed, ${res.failures.length} failed. Layers on: ${res.layers_on}.`;
+    await refreshStatus();
+  } catch (e) { $("#run-msg").textContent = ""; showError(e.message); }
+  finally { btns[0].disabled = !(state.status && state.status.unlocked) || state.files.length === 0; btns[1].disabled = !(state.status && state.status.unlocked); }
+}
+$("#run").addEventListener("click", () => runIngest(false));
+$("#run-sample").addEventListener("click", () => runIngest(true));
+
+// ---------------------------------------------------------------- results rendering
+function primaryLayer(e) {
+  for (const l of ["known-party", "french-pattern", "xberg-regex", "ml"]) if (e.layers.includes(l)) return l;
+  return "unattributed";
+}
+function needsReview(e) { return e.layers.length === 1 && e.layers[0] === "ml"; }
+
+function renderSanitized(doc, entities) {
+  const byToken = new Map(entities.map(e => [e.token, e]));
+  const box = h("div", { class: "txt" });
+  const re = /\[[A-Z][A-Z0-9_]*?_\d+\]/g;
+  const text = doc.sanitized;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) box.append(text.slice(last, m.index));
+    const e = byToken.get(m[0]);
+    if (state.reveal && e && e.original) box.append(h("span", { class: "chip orig", title: m[0] }, e.original));
+    else box.append(h("span", { class: "chip " + (e ? LAYER_CLASS[primaryLayer(e)] || "none" : "none") + (e && needsReview(e) ? " review" : ""), title: e ? "found by: " + (e.layers.join(", ") || "unattributed") : "" }, m[0]));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) box.append(text.slice(last));
+  return box;
+}
+
+function renderDoc(d) {
+  const r = d.report, x = r.extraction;
+  const entities = r.entities || [];
+  const total = r.trace.reduce((a, s) => a + s.ms, 0) || 1;
+  const methodBadge = h("span", { class: "badge " + (x.method === "ocr" ? "warn" : x.method === "unknown" ? "none" : "ok") }, "extraction: " + x.method);
+  const textBox = h("div", { class: "reveal-scope" });
+  const redraw = () => { clear(textBox).append(renderSanitized(d, entities)); };
+  redraw();
+  const reveal = h("label", { class: "row", style: "margin:0" }, h("input", { type: "checkbox", onchange: ev => { state.reveal = ev.target.checked; redraw(); document.querySelectorAll(".orig-col").forEach(td => td.classList.toggle("reveal", state.reveal)); } }), h("span", {}, "show original values (visible to you only)"));
+  if (state.reveal) reveal.querySelector("input").checked = true;
+
+  const warnings = [];
+  if (x.warnings.length) warnings.push(h("div", { class: "banner info" }, "xberg warnings: " + x.warnings.join(" · ")));
+  if (x.chars < 40 && /pdf|image/.test(x.mime_type)) warnings.push(h("div", { class: "banner err" }, "Almost no text was extracted. If this is a scan, OCR is " + (x.ocr_built ? "built in but found nothing (check the language)" : "not built into this binary: rebuild with --features ocr") + "."));
+
+  const rows = [...entities].sort((a, b) => a.category.localeCompare(b.category) || a.token.localeCompare(b.token)).map(e =>
+    h("tr", {}, h("td", { class: "mono" }, e.token), h("td", {}, e.category),
+      h("td", {}, e.layers.length ? e.layers.map(layerBadge) : h("span", { class: "badge none" }, "unattributed"), needsReview(e) ? h("span", { class: "badge warn", style: "margin-left:4px" }, "ML only: review") : null),
+      h("td", { class: "num" }, e.occurrences), h("td", { class: "num" }, e.max_score == null ? "" : e.max_score.toFixed(2)),
+      h("td", { class: "mono orig-col" + (state.reveal ? " reveal" : "") }, h("span", { class: "blur" }, e.original))));
+
+  return h("div", { class: "card" },
+    h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+      h("b", {}, d.source), h("span", { class: "mono note" }, d.id), methodBadge,
+      h("span", { class: "badge" }, x.mime_type), h("span", { class: "badge" }, `${x.pages} page(s) · ${x.tables} table(s) · ${x.images} image(s)`),
+      x.quality_score != null ? h("span", { class: "badge" }, "quality " + x.quality_score.toFixed(2)) : null,
+      h("span", { class: "badge" }, (r.languages[0] || "lang ?")),
+      h("span", { style: "margin-left:auto" }, reveal)),
+    warnings,
+    h("h3", {}, "Pipeline"),
+    h("div", { class: "steps" }, r.trace.map(s => h("div", { class: "step" }, h("b", {}, s.name), h("span", { class: "mono note" }, fmtMs(s.ms)),
+      h("div", {}, h("div", { class: "bar", style: `width:${Math.max(1, (s.ms / total) * 100)}%` }), h("span", { class: "note" }, s.detail))))),
+    h("h3", {}, "Pseudonymized text"),
+    h("div", { class: "legend" }, ["known-party", "french-pattern", "xberg-regex", "ml"].map(layerBadge), h("span", { class: "badge warn" }, "dashed = ML only, review")),
+    textBox,
+    h("details", {}, h("summary", {}, `Entities taken (${entities.length})`),
+      h("table", {}, h("thead", {}, h("tr", {}, ["token", "category", "found by", "×", "ML score", "original"].map((t, i) => h("th", { class: i === 3 || i === 4 ? "num" : "" }, t)))), h("tbody", {}, rows))),
+    h("details", {}, h("summary", {}, "Analysis (computed on the pseudonymized text only)"),
+      h("p", {}, h("b", {}, "Keywords: "), r.keywords.join(", ") || "none"),
+      h("p", {}, h("b", {}, "Summary: "), r.summary || "none"),
+      h("p", { class: "note" }, `${r.chunks} chunk(s)` + (r.embedding_dim ? `, embeddings dim ${r.embedding_dim}` : ", embeddings not built (--features embeddings)") + `; citations found: ${r.citations.length}`)));
+}
+
+function hbar(label, value, max, color, text) {
+  return h("div", { class: "hbar" }, h("span", { class: "lab" }, label), h("div", { class: "track" }, h("div", { class: "fill", style: `width:${max ? (value / max) * 100 : 0}%;background:${color}` })), h("span", { class: "val" }, text ?? value));
+}
+
+function labelStatsTable(ml) {
+  const agg = {};
+  for (const d of ml) for (const [label, st] of Object.entries(d.stats.by_label || {})) {
+    const a = agg[label] || (agg[label] = { candidates: 0, kept: 0, score_sum: 0, scored: 0, mode: st.mode });
+    a.candidates += st.candidates; a.kept += st.kept; a.score_sum += st.score_sum; a.scored += st.scored;
+  }
+  const info = Object.fromEntries(((state.status && state.status.layers.ml_labels) || []).map(l => [l.label, l]));
+  const rows = Object.entries(agg).filter(([, a]) => a.candidates || a.mode !== "redact").sort((a, b) => b[1].candidates - a[1].candidates);
+  const quiet = Object.keys(info).filter(l => !agg[l] || !agg[l].candidates);
+  return h("details", {}, h("summary", {}, `Per label: ${rows.filter(([, a]) => a.candidates).length} of ${Object.keys(info).length || 42} model labels fired`),
+    h("table", {}, h("thead", {}, h("tr", {}, ["label", "mode", "candidates", "kept", "mean score"].map((t, i) => h("th", { class: i > 1 ? "num" : "" }, t)))),
+      h("tbody", {}, rows.map(([l, a]) => h("tr", {}, h("td", { class: "mono" }, l, info[l] ? h("span", { class: "note" }, " → " + info[l].token) : null), h("td", {}, h("span", { class: "badge " + ({ redact: "ml", observe: "warn", off: "none" }[a.mode] || "") }, a.mode)), h("td", { class: "num" }, a.candidates), h("td", { class: "num" }, a.kept), h("td", { class: "num" }, a.scored ? (a.score_sum / a.scored).toFixed(2) : "–"))))),
+    quiet.length ? h("p", { class: "note" }, "No candidate on this input: " + quiet.join(", ")) : null);
+}
+function observedList(documents) {
+  const all = documents.flatMap(d => ((d.report.detector && d.report.detector.observed) || []).map(o => ({ ...o, doc: d.source })));
+  if (!all.length) return null;
+  return h("details", { class: "reveal-scope" }, h("summary", {}, `Seen but left in the text (${all.length}) — labels set to “observe”`),
+    h("p", { class: "note" }, "These values were found by the model and deliberately not redacted. They never enter the manifest; they are shown here for this run only."),
+    h("table", {}, h("thead", {}, h("tr", {}, ["label", "value", "score", "document"].map(t => h("th", {}, t)))), h("tbody", {}, all.map(o => h("tr", {}, h("td", { class: "mono" }, o.label), h("td", {}, o.text), h("td", { class: "num" }, o.score == null ? "" : o.score.toFixed(2)), h("td", { class: "note" }, o.doc))))));
+}
+
+function renderQuality(res, sample) {
+  const docs = res.documents.map(d => d.report);
+  const ents = docs.flatMap(r => r.entities || []);
+  const layerTotals = {}, unique = {};
+  for (const e of ents) {
+    if (!e.layers.length) { layerTotals.unattributed = (layerTotals.unattributed || 0) + 1; unique.unattributed = (unique.unattributed || 0) + 1; }
+    for (const l of e.layers) layerTotals[l] = (layerTotals[l] || 0) + 1;
+    if (e.layers.length === 1) unique[e.layers[0]] = (unique[e.layers[0]] || 0) + 1;
+  }
+  const maxL = Math.max(1, ...Object.values(layerTotals));
+  const order = ["xberg-regex", "french-pattern", "known-party", "ml", "unattributed"].filter(l => layerTotals[l] != null);
+  const agree = ents.filter(e => e.layers.length > 1).length;
+  const mlOnly = ents.filter(needsReview).length;
+
+  // xberg regex layer, per category
+  const rxCats = {};
+  for (const e of ents) if (e.layers.includes("xberg-regex")) rxCats[e.category] = (rxCats[e.category] || 0) + 1;
+
+  // ML stats
+  const ml = docs.map(r => r.detector).filter(Boolean);
+  let mlCard = null;
+  if (ml.length) {
+    const sum = k => ml.reduce((a, d) => a + d.stats[k], 0);
+    const hist = Array(10).fill(0); ml.forEach(d => d.stats.score_histogram.forEach((v, i) => hist[i] += v));
+    const maxH = Math.max(1, ...hist);
+    mlCard = h("div", {},
+      h("h3", {}, "ML detector: " + ml[0].name),
+      h("div", { class: "kpis" }, [["candidates", sum("candidates")], ["kept", sum("kept")], ["below min score", sum("dropped_low_score")], ["too short", sum("dropped_too_short")], ["public citation", sum("dropped_public_reference")], ["duplicates", sum("dropped_duplicate")], ["windows", ml.reduce((a, d) => a + d.windows, 0)]].map(([k, v]) => h("div", { class: "kpi" }, h("b", {}, v), h("span", {}, k)))),
+      h("div", { class: "note" }, "Confidence of the kept detections (min score applies):"),
+      h("div", { class: "bars", style: "margin-top:16px" }, hist.map(v => h("div", { style: `height:${(v / maxH) * 100}%` }, h("span", {}, v || "")))),
+      h("div", { class: "axis" }, hist.map((_, i) => h("span", {}, (i / 10).toFixed(1)))),
+      labelStatsTable(ml), observedList(res.documents));
+  } else {
+    mlCard = h("p", { class: "note" }, "No ML detector ran: no model loaded, or the ML layer was switched off. Confidence statistics need one.");
+  }
+
+  const evalCard = res.eval ? h("div", {},
+    h("h3", {}, "Gold evaluation (sample dossier)"),
+    h("div", { class: "kpis" },
+      h("div", { class: "kpi" }, h("b", { style: `color:${res.eval.leaked.length ? "var(--bad)" : "var(--good)"}` }, pct(res.eval.recall)), h("span", {}, `PII removed (${res.eval.pii_total - res.eval.leaked.length}/${res.eval.pii_total})`)),
+      h("div", { class: "kpi" }, h("b", { style: `color:${res.eval.lost.length ? "var(--warn)" : "var(--good)"}` }, pct(res.eval.over_redaction)), h("span", {}, `public terms wrongly removed (${res.eval.lost.length}/${res.eval.keep_total})`))),
+    res.eval.leaked.length ? h("p", {}, h("b", { style: "color:var(--bad)" }, "Leaked: "), res.eval.leaked.join(" · ")) : h("p", { class: "note" }, "No planted value survived."),
+    res.eval.lost.length ? h("p", {}, h("b", { style: "color:var(--warn)" }, "Over-redacted: "), res.eval.lost.join(" · ")) : null,
+    h("p", { class: "note" }, "The gold file is 17 values planted in the sample dossier. A small synthetic benchmark: it catches regressions and shows what each layer contributes, it is not a measure of accuracy on real dossiers.")) : null;
+
+  const ablationBox = h("div", { id: "ablation" });
+  const abBtn = h("button", { class: "secondary", onclick: async ev => {
+    ev.target.disabled = true; ev.target.textContent = "Running 11 configurations…";
+    try { renderAblation(ablationBox, await api("/ablation", { method: "POST", json: {} })); }
+    catch (e) { showError(e.message); }
+    ev.target.disabled = false; ev.target.textContent = "Re-run layer ablation";
+  } }, "Run layer ablation on the sample dossier");
+
+  return h("div", { class: "card" }, h("h2", {}, "Detection quality"),
+    h("div", { class: "kpis" },
+      h("div", { class: "kpi" }, h("b", {}, ents.length), h("span", {}, "distinct entities")),
+      h("div", { class: "kpi" }, h("b", {}, agree), h("span", {}, "found by 2+ layers")),
+      h("div", { class: "kpi" }, h("b", { style: mlOnly ? "color:var(--warn)" : "" }, mlOnly), h("span", {}, "ML only: review"))),
+    h("h3", {}, "Entities per layer"),
+    order.map(l => hbar(LAYER_LABEL[l], layerTotals[l], maxL, LAYER_COLOR[l], `${layerTotals[l]} (${unique[l] || 0} only here)`)),
+    h("p", { class: "note" }, "“Only here” is the unique contribution: entities no other layer caught. Attribution is by value: xberg merges all layers into one pass, so a value matching several layers' rules counts for each."),
+    h("h3", {}, "xberg deterministic regex, by category"),
+    Object.keys(rxCats).length ? Object.entries(rxCats).map(([c, n]) => hbar(c, n, Math.max(...Object.values(rxCats)), "var(--regex)")) : h("p", { class: "note" }, "Nothing matched, or the layer is off."),
+    mlCard, evalCard,
+    h("div", { style: "margin-top:12px" }, sample ? abBtn : h("span", { class: "note" }, "Layer ablation and the gold evaluation run on the sample dossier (the only one with known answers).")), ablationBox);
+}
+
+function renderAblation(box, data) {
+  clear(box);
+  const rows = data.rows.map(r => r.skipped ? h("tr", {}, h("td", {}, r.name), h("td", { colspan: 5, class: "note" }, r.skipped)) :
+    h("tr", {}, h("td", {}, h("b", {}, r.name), h("div", { class: "note" }, r.layers_on)),
+      h("td", { class: "num" }, `${r.pii_total - r.leaked.length}/${r.pii_total}`), h("td", { class: "num", style: r.leaked.length ? "color:var(--bad)" : "" }, r.leaked.length),
+      h("td", { class: "num", style: r.lost.length ? "color:var(--warn)" : "" }, r.lost.length), h("td", { class: "num" }, r.entities),
+      h("td", { class: "note" }, [...r.leaked.slice(0, 3).map(v => "leaks " + v), ...r.lost.slice(0, 2).map(v => "lost " + v)].join(" · "))));
+  box.append(h("h3", {}, "Layer ablation"), h("table", {}, h("thead", {}, h("tr", {}, ["configuration", "removed", "leaked", "over-redacted", "entities", "examples"].map((t, i) => h("th", { class: i >= 1 && i <= 4 ? "num" : "" }, t)))), h("tbody", {}, rows)),
+    h("p", { class: "note" }, `Same ${data.gold.pii} planted values and ${data.gold.keep} must-keep terms in every row, throwaway vault each time. Read it as: what breaks when a layer is missing.`));
+}
+
+function renderResults(res, sample) {
+  const box = clear($("#results"));
+  if (res.failures.length) box.append(h("div", { class: "card" }, h("h2", {}, "Failed"), res.failures.map(f => h("p", {}, h("b", {}, f.source), ": ", f.error))));
+  if (res.documents.length) box.append(renderQuality(res, sample));
+  res.documents.forEach(d => box.append(renderDoc(d)));
+}
+
+// ---------------------------------------------------------------- vault tab
+function matchTable(matches) {
+  if (!matches.length) return h("p", { class: "note" }, "No match.");
+  return h("table", {}, h("thead", {}, h("tr", {}, ["token", "category", "original"].map(t => h("th", {}, t)))), h("tbody", {}, matches.map(m => h("tr", {}, h("td", { class: "mono" }, m.token), h("td", {}, m.category || ""), h("td", {}, m.original)))));
+}
+const queries = () => $("#v-queries").value.split("\n").map(s => s.trim()).filter(Boolean);
+$("#v-find").addEventListener("click", async () => {
+  try { const r = await api("/vault/find", { json: { queries: queries() } }); clear($("#v-out")).append(matchTable(r.matches)); } catch (e) { showError(e.message); }
+});
+$("#v-forget").addEventListener("click", async () => {
+  try {
+    const preview = await api("/vault/forget", { json: { queries: queries(), confirm: false } });
+    const out = clear($("#v-out"));
+    if (!preview.matches.length) { out.append(h("p", { class: "note" }, "No match.")); return; }
+    out.append(h("p", {}, `${preview.matches.length} mapping(s) would be erased. Sanitized files keep their tokens, which then resolve to nothing.`), matchTable(preview.matches),
+      h("button", { class: "primary", style: "margin-top:8px", onclick: async () => {
+        const done = await api("/vault/forget", { json: { queries: queries(), confirm: true } });
+        clear($("#v-out")).append(h("p", {}, `Erased ${done.erased} mapping(s).`)); await refreshStatus();
+      } }, "Erase these mappings"));
+  } catch (e) { showError(e.message); }
+});
+$("#r-go").addEventListener("click", async () => {
+  try {
+    const r = await api("/rehydrate", { json: { text: $("#r-text").value } });
+    const out = clear($("#r-out"));
+    const box = h("div", { class: "txt" });
+    for (const s of r.segments) {
+      if (s.restored) box.append(h("span", { class: "chip party", title: s.token }, s.text));
+      else if (s.token) box.append(h("span", { class: "chip none", title: "unknown token" }, s.text));
+      else box.append(s.text);
+    }
+    out.append(h("p", { class: "note" }, `${r.restored} restored, ${r.unknown_tokens.length} unknown token(s)${r.unknown_tokens.length ? ": " + r.unknown_tokens.join(", ") : ""}`), box);
+  } catch (e) { showError(e.message); }
+});
+
+// ---------------------------------------------------------------- citations tab
+$("#c-fill").addEventListener("click", () => { $("#c-text").value = state.docs.map(d => d.sanitized).join("\n\n"); });
+function renderCite(r) {
+  const out = clear($("#c-out"));
+  if (!r.citations.length) { out.append(h("p", { class: "note" }, "No legal citation found in this text.")); return; }
+  if (r.requests) {
+    out.append(h("p", { class: "note" }, `${r.requests.length} request(s) would be sent. Nothing was sent.`), r.requests.map(q => h("details", {}, h("summary", {}, q.citation.text), h("pre", { class: "json" }, JSON.stringify(q.request, null, 2)))));
+    return;
+  }
+  const cls = { verified: "ok", unverifiable: "warn", not_found: "bad", error: "bad" };
+  out.append(h("p", { class: "note" }, `${r.mock ? "MOCK API. " : ""}Estimated cost ${fmtUsd(r.est_cost_usd || 0)}.`),
+    h("table", {}, h("thead", {}, h("tr", {}, ["verdict", "authority", "status", "official source / evidence"].map(t => h("th", {}, t)))),
+      h("tbody", {}, r.reports.map(x => h("tr", {}, h("td", {}, h("span", { class: "badge " + (cls[x.verdict] || "") }, x.verdict)), h("td", {}, x.citation.text), h("td", {}, x.status || ""), h("td", { class: "mono" }, x.official_url || x.evidence || ""))))));
+}
+async function cite(dry) {
+  try { renderCite(await api("/cite", { json: { text: $("#c-text").value, dry_run: dry, linkup_api_key: $("#c-key").value } })); } catch (e) { showError(e.message); }
+}
+$("#c-dry").addEventListener("click", () => cite(true));
+$("#c-go").addEventListener("click", () => cite(false));
+
+// ---------------------------------------------------------------- search tab
+const sstate = { lastCitations: [], busy: false };
+async function pollJob(id, onTick) {
+  for (;;) {
+    const j = await api("/jobs/" + id);
+    onTick(j);
+    if (j.status !== "running") return j;
+    await new Promise(r => setTimeout(r, 250));
+  }
+}
+function renderSearchStatus(s) {
+  if (!s) return;
+  const e = s.embedder, c = s.corpus;
+  const box = clear($("#s-embedder"));
+  const kindBadge = e.kind === "concepts-test-double" ? h("span", { class: "badge bad" }, "TEST DOUBLE") : e.kind === "xberg" ? h("span", { class: "badge ok" }, "model") : h("span", { class: "badge warn" }, "offline fallback");
+  box.append(h("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" }, kindBadge, h("span", { class: "mono" }, e.model), h("span", { class: "badge" }, e.dims ? e.dims + " dims" : "dims: from model"),
+    h("span", { class: "badge " + (e.multilingual ? "ok" : "warn") }, e.multilingual ? "multilingual" : "not multilingual"), h("span", { class: "badge " + (e.semantic ? "ok" : "warn") }, e.semantic ? "semantic" : "spelling only")),
+    h("p", { class: "note" }, e.note));
+  const ul = clear($("#s-docs"));
+  for (const d of c.docs) ul.append(h("li", {}, h("span", {}, h("span", { class: "mono note" }, d.id + " "), d.source), h("span", { class: "note" }, d.chars + " chars")));
+  if (!c.docs.length) ul.append(h("li", { class: "note" }, "The corpus is empty. Load the sample corpus, or pseudonymize files in the Dossier tab."));
+  const ix = c.index;
+  $("#s-msg").textContent = ix ? `Index: ${ix.chunks} chunks over ${ix.docs} document(s), built in ${fmtMs(ix.build_ms)}` + (ix.dense ? "" : " · NO embeddings: lexical search only (" + (ix.dense_error || "unknown reason") + ")") + (ix.stale ? " · STALE: the corpus changed, rebuild" : "") : "No index yet.";
+  $("#s-build").disabled = !s.unlocked || !c.docs.length || sstate.busy;
+  $("#s-sample").disabled = !s.unlocked || sstate.busy;
+  $("#s-clear").disabled = !s.unlocked || !c.docs.length;
+  $("#s-go").disabled = !s.unlocked;
+  const sel = $("#s-answer");
+  if (s.llm && ![...sel.options].some(o => o.value === "llm")) sel.append(h("option", { value: "llm" }, "LLM synthesis (verified quotes)"));
+  $("#s-llm-note").textContent = s.llm ? `LLM synthesis sends the top sanitized passages (tokens, never originals) to ${s.llm.endpoint} (${s.llm.model}), only when you pick it. Each quote it returns is re-checked against the corpus.` : "LLM synthesis is off: set LEXSHIELD_LLM_KEY before starting the server to enable it (optional; the extractive answer needs no model).";
+}
+$("#s-build").addEventListener("click", async () => {
+  sstate.busy = true; renderSearchStatus(state.status);
+  const wrap = $("#s-prog"), bar = $("#s-prog-bar"); wrap.classList.remove("hidden"); bar.style.width = "2%";
+  try {
+    const { id } = await api("/index", { json: {} });
+    const j = await pollJob(id, j => { $("#s-msg").textContent = `Embedding ${j.done}/${j.total} chunks…`; bar.style.width = (j.total ? Math.max(2, (j.done / j.total) * 100) : 2) + "%"; });
+    if (j.status === "failed") throw new Error(j.error || "indexing failed");
+  } catch (e) { showError(e.message); }
+  sstate.busy = false; wrap.classList.add("hidden");
+  await refreshStatus();
+});
+$("#s-sample").addEventListener("click", async () => { await runIngest(true); $("#s-build").click(); });
+$("#s-clear").addEventListener("click", async () => { try { await api("/corpus/clear", { json: {} }); await refreshStatus(); clear($("#s-out")); } catch (e) { showError(e.message); } });
+
+function citeSup(n, cites) { const c = cites.find(x => x.n === n); return h("sup", { class: "cn", title: c ? `${c.source} · chars ${c.start}–${c.end}` : "" }, `[${n}]`); }
+function citationTable(cites) {
+  return h("table", {}, h("thead", {}, h("tr", {}, ["#", "source", "span", "check", "quote"].map(t => h("th", {}, t)))),
+    h("tbody", {}, cites.map(c => h("tr", {}, h("td", { class: "mono" }, c.n), h("td", {}, c.source, h("span", { class: "note" }, " " + c.doc_id)), h("td", { class: "mono" }, `${c.start}–${c.end}`),
+      h("td", {}, h("span", { class: "badge " + (c.verified ? "ok" : "bad") }, c.verified ? "re-read ✓" : "MISMATCH")), h("td", {}, c.quote)))));
+}
+function renderSearchResult(r) {
+  const out = clear($("#s-out"));
+  const notes = [];
+  if (r.stale) notes.push(h("div", { class: "banner info" }, "The corpus changed since the index was built: rebuild it to search the new documents."));
+  if (r.dense_error) notes.push(h("div", { class: "banner err" }, "Embeddings are unavailable, so only keyword search ran: " + r.dense_error));
+  if (!r.embedder.multilingual) notes.push(h("div", { class: "banner info" }, "This index uses the offline fallback: it matches spellings, not meaning, and will not find an English passage for a French query. Build with --features embeddings for multilingual-e5."));
+  if (r.embedder.kind === "concepts-test-double") notes.push(h("div", { class: "banner mock" }, "TEST DOUBLE embedder: a hand-written concept lexicon, not a trained model. Retrieval scores below say nothing about real multilingual embeddings."));
+  out.append(...notes);
+  if (r.query_pseudonymized !== r.query) out.append(h("p", { class: "note" }, "Searched as: ", h("span", { class: "mono" }, r.query_pseudonymized), " (your real names were replaced with vault tokens before any matching)."));
+  sstate.lastCitations = (r.answer ? r.answer.citations : []);
+  if (r.answer) {
+    const a = r.answer;
+    const card = h("div", { class: "card" }, h("h2", {}, "Answer · extractive"),
+      a.sentences.length ? h("p", {}, a.sentences.map(s => [s.text, " ", citeSup(s.citation, a.citations), "  "])) : h("p", { class: "note" }, "No passage matched. Nothing is invented: the answer stays empty."),
+      h("p", { class: "note" }, a.note + "."),
+      a.citations.length ? citationTable(a.citations) : null);
+    if (a.citations.length) {
+      const btn = h("button", { class: "secondary", style: "margin-top:8px", onclick: async ev => {
+        ev.target.disabled = true;
+        try {
+          const text = sstate.lastCitations.map(c => c.quote_sanitized).join("\n");
+          const res = await api("/cite", { json: { text, linkup_api_key: $("#c-key").value } });
+          const box = clear(card.querySelector(".cite-out")); box.append(h("p", { class: "note" }, res.citations.length ? "Authorities named in the cited passages, checked against official sources through Linkup (the legal references only are sent):" : "The cited passages name no legal authority."));
+          if (res.reports && res.reports.length) { const tmp = h("div", { id: "c-out" }); box.append(h("table", {}, h("thead", {}, h("tr", {}, ["verdict", "authority", "official source / evidence"].map(t => h("th", {}, t)))), h("tbody", {}, res.reports.map(x => h("tr", {}, h("td", {}, h("span", { class: "badge " + ({ verified: "ok", unverifiable: "warn" }[x.verdict] || "bad") }, x.verdict)), h("td", {}, x.citation.text), h("td", { class: "mono" }, x.official_url || x.evidence || "")))))); }
+        } catch (e) { showError(e.message); }
+        ev.target.disabled = false;
+      } }, "Verify the authorities in these passages with Linkup");
+      card.append(btn, h("div", { class: "cite-out", style: "margin-top:8px" }));
+    }
+    out.append(card);
+  }
+  if (r.llm_error) out.append(h("div", { class: "banner err" }, "LLM synthesis failed: " + r.llm_error));
+  if (r.llm && r.llm.claims) {
+    const l = r.llm;
+    out.append(h("div", { class: "card" }, h("h2", {}, "Answer · LLM synthesis"),
+      h("p", { class: "note" }, `${l.model} via ${l.endpoint} · ${l.grounded}/${l.claims.length} claim(s) fully backed by verified quotes. ${l.note}.`),
+      l.claims.map(c => h("div", { style: "margin:6px 0" }, h("span", { class: "badge " + (c.grounded ? "ok" : "bad") }, c.grounded ? "grounded" : "NOT grounded"), " ", c.text, " ", c.citations.map(n => citeSup(n, l.citations)),
+        c.problems.length ? h("div", { class: "note", style: "color:var(--bad)" }, c.problems.join(" · ")) : null)),
+      l.citations.length ? citationTable(l.citations) : null));
+  }
+  const maxScore = Math.max(1e-9, ...r.results.map(x => x.score));
+  out.append(h("div", { class: "card" }, h("h2", {}, `Passages · ${r.mode} · ${r.results.length} hit(s) in ${fmtMs(r.search_ms)}`),
+    !r.results.length ? h("p", { class: "note" }, "No passage.") : null,
+    r.results.map((x, i) => h("div", { class: "hit" },
+      h("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" }, h("b", {}, `#${i + 1} ${x.source}`), h("span", { class: "mono note" }, x.doc_id),
+        h("span", { class: "badge " + (x.lexical_rank ? "ok" : "none") }, x.lexical_rank ? `keyword #${x.lexical_rank}` : "keyword: no match"),
+        r.embedder.semantic || r.embedder.kind === "hashing" ? h("span", { class: "badge " + (x.semantic_rank ? (r.embedder.semantic ? "ok" : "warn") : "none") }, x.semantic_rank ? `${r.embedder.semantic ? "semantic" : "spelling"} #${x.semantic_rank} · cos ${x.semantic_score.toFixed(2)}` : "dense: not in pool") : null,
+        !x.lexical_rank && x.semantic_rank ? h("span", { class: "badge warn" }, "semantic-only match") : null,
+        h("span", { class: "note", style: "margin-left:auto" }, "fused " + (x.score / maxScore * 100).toFixed(0) + "%")),
+      x.matched_terms.length ? h("div", { class: "note" }, "shared terms: " + x.matched_terms.join(", ")) : null,
+      h("div", { class: "txt" }, x.segments.map(sg => sg.cite ? h("mark", { class: "cite", title: "cited as [" + sg.cite + "]" }, sg.text, h("sup", { class: "cn" }, "[" + sg.cite + "]")) : sg.text))))));
+}
+async function runSearch() {
+  const q = $("#s-q").value.trim(); if (!q) return;
+  $("#s-go").disabled = true;
+  try { renderSearchResult(await api("/search", { json: { query: q, k: parseInt($("#s-k").value) || 6, mode: $("#s-mode").value, answer: $("#s-answer").value, reveal: $("#s-reveal").checked } })); }
+  catch (e) { showError(e.message); }
+  $("#s-go").disabled = !(state.status && state.status.unlocked);
+}
+$("#s-go").addEventListener("click", runSearch);
+$("#s-q").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
+$("#s-eval").addEventListener("click", async () => {
+  const out = clear($("#s-eval-out"));
+  try {
+    const r = await api("/search/eval", { json: {} });
+    out.append(h("p", { class: "note" }, `Embedder: ${r.embedder.kind} · ${r.embedder.model}` + (r.stale ? " · index is stale" : "")),
+      h("table", {}, h("thead", {}, h("tr", {}, ["mode", "queries", "hit@1", "hit@3", "MRR"].map((t, i) => h("th", { class: i ? "num" : "" }, t)))),
+        h("tbody", {}, r.rows.map(m => h("tr", {}, h("td", {}, m.mode), h("td", { class: "num" }, `${m.evaluated}/${m.queries}`), h("td", { class: "num" }, pct(m.hit_at_1)), h("td", { class: "num" }, pct(m.hit_at_3)), h("td", { class: "num" }, m.mrr.toFixed(2)))))),
+      ...r.rows.filter(m => m.mode === "hybrid").map(m => h("details", {}, h("summary", {}, "Per query (hybrid)"), h("table", {}, h("tbody", {}, m.outcomes.map(o => h("tr", {}, h("td", { class: "note" }, o.lang), h("td", {}, o.q), h("td", { class: "num" }, o.note ? o.note : o.rank ? "rank " + o.rank : "miss"))))))),
+      h("p", { class: "note" }, "Nine queries is a smoke test of the plumbing and of cross-language retrieval, not a benchmark."));
+  } catch (e) { showError(e.message); }
+});
+
+// ---------------------------------------------------------------- research lab
+const ARMS = [
+  ["search", "flash", "searchResults", 0.005], ["search", "fast", "sourcedAnswer", 0.006], ["search", "standard", "sourcedAnswer", 0.006],
+  ["search", "standard", "structured", 0.006], ["search", "deep", "sourcedAnswer", 0.055],
+  ["research", "S", "sourcedAnswer", 0.25], ["research", "M", "sourcedAnswer", 0.5], ["research", "L", "sourcedAnswer", 1.5], ["research", "XL", "sourcedAnswer", 2.5],
+];
+const DEFAULT_ARMS = new Set(["search/flash/searchResults", "search/fast/sourcedAnswer", "search/standard/sourcedAnswer", "search/standard/structured"]);
+$("#x-questions").value = "Que dit l'article 1240 du Code civil sur la responsabilité délictuelle ?\nConditions de la rupture brutale de relations commerciales établies (article L. 442-1 du code de commerce)\nQuel est le délai de prescription de l'action en responsabilité contractuelle en droit français ?";
+for (const a of ARMS) {
+  const name = a.slice(0, 3).join("/");
+  $("#x-arms").append(h("label", { class: "row" }, h("input", { type: "checkbox", "data-arm": name, checked: DEFAULT_ARMS.has(name), onchange: updateEstimate }), h("span", {}, h("span", { class: "mono" }, name), h("small", {}, "~" + fmtUsd(a[3]) + " per question" + (a[0] === "research" ? " · minutes, async" : "")))));
+}
+function chosenArms() { return [...document.querySelectorAll("[data-arm]")].filter(i => i.checked).map(i => { const [kind, depth, output_type] = i.dataset.arm.split("/"); return { kind, depth, output_type }; }); }
+function questions() { return $("#x-questions").value.split("\n").map(s => s.trim()).filter(Boolean); }
+function updateEstimate() {
+  const q = questions().length;
+  const cost = chosenArms().reduce((a, arm) => a + q * ARMS.find(x => x[0] === arm.kind && x[1] === arm.depth && x[2] === arm.output_type)[3], 0);
+  $("#x-estimate").textContent = `${q} question(s) × ${chosenArms().length} arm(s): about ${fmtUsd(cost)} at the published prices` + (state.status && state.status.mock_linkup ? " (mock: nothing is billed)." : ".");
+}
+$("#x-questions").addEventListener("input", updateEstimate);
+
+function renderReport(r) {
+  const box = clear($("#x-results"));
+  const rep = r.report, maxLat = Math.max(1, ...rep.arms.map(a => a.median_latency_ms)), maxCost = Math.max(1e-9, ...rep.arms.map(a => a.est_cost_usd));
+  box.append(h("div", { class: "card" }, h("h2", {}, "Report"),
+    r.mock ? h("div", { class: "banner mock" }, "MOCK — synthetic data. This proves the harness, not Linkup.") : null,
+    h("div", { class: "kpis" },
+      h("div", { class: "kpi" }, h("b", {}, rep.runs.length), h("span", {}, "runs")),
+      h("div", { class: "kpi" }, h("b", {}, fmtUsd(rep.est_spent_usd)), h("span", {}, "estimated spend")),
+      h("div", { class: "kpi" }, h("b", {}, fmtMs(rep.elapsed_ms)), h("span", {}, "wall time")),
+      rep.credits_before != null && rep.credits_after != null ? h("div", { class: "kpi" }, h("b", {}, fmtUsd(rep.credits_before - rep.credits_after)), h("span", {}, "measured (credits before − after)")) : null),
+    rep.skipped_for_budget ? h("div", { class: "banner info" }, `${rep.skipped_for_budget} run(s) skipped by the budget guard.`) : null,
+    h("h3", {}, "Median latency"), rep.arms.map(a => hbar(a.arm, a.median_latency_ms, maxLat, "var(--accent)", fmtMs(a.median_latency_ms))),
+    h("h3", {}, "Estimated cost"), rep.arms.map(a => hbar(a.arm, a.est_cost_usd, maxCost, "var(--regex)", fmtUsd(a.est_cost_usd))),
+    h("h3", {}, "Per arm"),
+    h("table", {}, h("thead", {}, h("tr", {}, ["arm", "ok", "median", "max", "sources", "official", "answer chars", "grounded"].map((t, i) => h("th", { class: i ? "num" : "" }, t)))),
+      h("tbody", {}, rep.arms.map(a => h("tr", {}, h("td", { class: "mono" }, a.arm), h("td", { class: "num" }, `${a.ok}/${a.runs}`), h("td", { class: "num" }, fmtMs(a.median_latency_ms)), h("td", { class: "num" }, fmtMs(a.max_latency_ms)),
+        h("td", { class: "num" }, a.mean_sources.toFixed(1)), h("td", { class: "num" }, a.official_ratio == null ? "–" : pct(a.official_ratio)), h("td", { class: "num" }, a.mean_answer_chars.toFixed(0)),
+        h("td", { class: "num" }, a.grounded_pages ? `${a.grounded_pages[0]}/${a.grounded_pages[1]}` : "–"))))),
+    rep.batch ? h("div", {}, h("h3", {}, `/tasks batch vs concurrent (${rep.batch.arm}, ${rep.batch.items} items)`), h("p", {}, `concurrent ${fmtMs(rep.batch.concurrent_wall_ms)} (${rep.batch.concurrent_ok} ok) · batch ${fmtMs(rep.batch.batch_wall_ms)} (${rep.batch.batch_ok} ok)`), h("p", { class: "note" }, rep.batch.note)) : null,
+    h("details", {}, h("summary", {}, "Every run"), h("table", {}, h("tbody", {}, rep.runs.map(x => h("tr", {}, h("td", {}, "q" + (x.question + 1)), h("td", { class: "mono" }, x.arm), h("td", {}, x.ok ? `${fmtMs(x.latency_ms)} · ${x.sources} sources (${x.official_sources} official)` : h("span", { style: "color:var(--bad)" }, x.error)), h("td", { class: "note" }, x.preview.slice(0, 120))))))),
+    h("p", { class: "note" }, "Costs come from the published price table, not from billing. “Official” = share of cited URLs on legal authorities' domains; “grounded” = a number from the question appears on the fetched page. Neither judges whether the answer is right."),
+    h("button", { class: "secondary", onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([r.markdown], { type: "text/markdown" })), download: "linkup-experiment.md" }); document.body.append(a); a.click(); a.remove(); } }, "Download report (.md)")));
+}
+
+$("#x-run").addEventListener("click", async () => {
+  const btn = $("#x-run"); btn.disabled = true; $("#x-msg").textContent = "Starting…";
+  try {
+    const spec = { questions: questions(), arms: chosenArms(), budget_usd: parseFloat($("#x-budget").value) || null, official_only: $("#x-official").checked, ground_check: $("#x-ground").checked, batch_comparison: $("#x-batch").checked, concurrency: 4 };
+    const { id } = await api("/experiment", { json: { spec, linkup_api_key: $("#x-key").value } });
+    for (;;) {
+      await new Promise(r => setTimeout(r, 700));
+      const j = await api("/jobs/" + id);
+      $("#x-msg").textContent = `${j.status}: ${j.done}/${j.total} · ${j.log.length ? j.log[j.log.length - 1] : ""}`;
+      if (j.status === "done") { renderReport(j.result); $("#x-msg").textContent = "Done."; break; }
+      if (j.status === "failed") { throw new Error(j.error || "experiment failed"); }
+    }
+  } catch (e) { $("#x-msg").textContent = ""; showError(e.message); }
+  btn.disabled = false;
+});
+
+const OPS = {
+  search: { q: "article 1240 du Code civil", depth: "fast", outputType: "sourcedAnswer" },
+  fetch: { url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032041571" },
+  research: { q: "Conditions de la rupture brutale de relations commerciales", mode: "answer", reasoningDepth: "S", outputType: "sourcedAnswer" },
+  research_get: null, research_list: null,
+  tasks: [{ type: "search", input: { q: "article 1240 du Code civil", depth: "flash", outputType: "searchResults" } }, { type: "fetch", input: { url: "https://www.legifrance.gouv.fr/" } }],
+  task_get: null, tasks_list: null,
+  extract: { q: "decisions citing article 1240", url: "https://www.courdecassation.fr/" }, extract_get: null, extract_list: null, credits: null,
+};
+for (const op of Object.keys(OPS)) $("#e-op").append(h("option", { value: op }, op));
+function syncOp() { const t = OPS[$("#e-op").value]; $("#e-body").value = t ? JSON.stringify(t, null, 2) : ""; $("#e-id").classList.toggle("hidden", !$("#e-op").value.endsWith("_get")); }
+$("#e-op").addEventListener("change", syncOp);
+$("#e-go").addEventListener("click", async () => {
+  const out = clear($("#e-out"));
+  try {
+    let body; if ($("#e-body").value.trim()) body = JSON.parse($("#e-body").value);
+    const r = await api("/linkup/call", { json: { op: $("#e-op").value, id: $("#e-id").value || undefined, body, linkup_api_key: $("#x-key").value } });
+    out.append(h("p", { class: "note" }, `HTTP ${r.status} · ${fmtMs(r.latency_ms)} · ${r.attempts} attempt(s) · est. ${fmtUsd(r.est_cost_usd)}${r.mock ? " · MOCK" : ""}`), h("pre", { class: "json" }, JSON.stringify(r.body, null, 2)));
+  } catch (e) { out.append(h("div", { class: "banner err" }, e.message)); }
+});
+
+// ---------------------------------------------------------------- start
+(async () => {
+  try {
+    const s = await refreshStatus();
+    buildLayerUi(s); buildLabelUi(s); syncOp(); updateEstimate();
+    if (!$("#terms").value) $("#terms").placeholder = "PERSON=Jean Dupont\nORG=ACME Logistique";
+  } catch (e) { showError(e.message); }
+})();
+</script>
+</body>
+</html>

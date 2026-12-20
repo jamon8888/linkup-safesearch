@@ -1,0 +1,42 @@
+[package]
+name = "lexshield"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+description = "Local-first PII shield for legal dossiers: xberg extraction + GLiNER NER, reversible pseudonymization, public-source citation checks via Linkup"
+license = "MIT"
+
+[features]
+default = []
+# GLiNER zero-shot NER through xberg (downloads ONNX weights from Hugging Face on first use).
+gliner = ["xberg/ner-onnx", "xberg/redaction-ml"]
+# GLiNER2 (fastino/gliner2-*, e.g. gliner2-privacy-filter-PII-multi) via xberg's pure-Rust Candle
+# backend: loads a local directory (model.safetensors + tokenizer.json + config.json), optional LoRA.
+gliner2 = ["xberg/ner-candle"]
+# Dense chunk embeddings computed on already-pseudonymized text (ONNX, downloads a model on first use).
+embeddings = ["xberg/embeddings"]
+# Scanned documents (Tesseract/Paddle OCR). Heavy build, off by default.
+ocr = ["xberg/ocr"]
+
+[dependencies]
+xberg = { version = "=1.3.10", features = [
+  "pdf", "office", "html", "email", "excel", "archives",
+  "language-detection", "chunking", "quality", "keywords", "summarization",
+  "redaction", "redaction-rehydrate",
+] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+walkdir = "2"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "tokio"] }
+tempfile = "3"
+getrandom = "0.3"
+unicode-normalization = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

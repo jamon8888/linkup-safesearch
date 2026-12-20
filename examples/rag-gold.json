@@ -1,0 +1,20 @@
+[
+  {"q": "Quelles sont les conséquences d'une rupture brutale d'une relation commerciale établie ?", "lang": "fr",
+   "source": "memo_rupture_brutale.md", "expect": "La responsabilité de l'auteur de la rupture"},
+  {"q": "What is the deadline to notify a personal data breach to the authority?", "lang": "en",
+   "source": "gdpr_breach_note.md", "expect": "within 72 hours after having become aware"},
+  {"q": "abrupt termination of an established commercial relationship: how long must the notice be?", "lang": "en→fr",
+   "source": "memo_rupture_brutale.md", "expect": "Le préavis doit être écrit"},
+  {"q": "délai pour notifier une violation de données personnelles à l'autorité de contrôle", "lang": "fr→en",
+   "source": "gdpr_breach_note.md", "expect": "within 72 hours after having become aware"},
+  {"q": "¿Qué indemnización corresponde por una ruptura brusca?", "lang": "es",
+   "source": "nota_ruptura.txt", "expect": "La indemnización cubre el margen bruto"},
+  {"q": "plazo de preaviso en caso de ruptura de relación comercial", "lang": "es→fr",
+   "source": "memo_rupture_brutale.md", "expect": "Le préavis doit être écrit"},
+  {"q": "What fines apply if the controller does not notify?", "lang": "en",
+   "source": "gdpr_breach_note.md", "expect": "administrative fines of up to 10 million euros"},
+  {"q": "Sur quel compte le règlement du contrat est-il effectué ?", "lang": "fr",
+   "source": "Contrat_Dupont.txt", "expect": "virement sur l'IBAN"},
+  {"q": "Qu'est-ce que Jean Dupont conteste ?", "lang": "fr (name in the query)",
+   "source": "Contrat_Dupont.txt", "expect": "conteste la rupture brutale"}
+]

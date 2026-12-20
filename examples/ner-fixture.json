@@ -1,0 +1,16 @@
+[
+  {"label": "person", "text": "Jean Dupont", "score": 0.93},
+  {"label": "full_name", "text": "Marie Curie", "score": 0.91},
+  {"label": "date_of_birth", "text": "07/11/1967", "score": 0.88},
+  {"label": "email", "text": "marie.curie@labo.fr", "score": 0.97},
+  {"label": "phone_number", "text": "+33 1 23 45 67 89", "score": 0.82},
+  {"label": "street_address", "text": "12 rue de la Paix", "score": 0.79},
+  {"label": "postal_code", "text": "75002", "score": 0.74},
+  {"label": "city", "text": "Paris", "score": 0.9},
+  {"label": "iban", "text": "FR14 2004 1010 0505 0001 3M02 606", "score": 0.95},
+  {"label": "national_id_number", "text": "2 67 11 75 108 123 45", "score": 0.66},
+  {"label": "license_number", "text": "AB-123-CD", "score": 0.61},
+  {"label": "document_date", "text": "3 mars 2024", "score": 0.7},
+  {"label": "sensitive_date", "text": "12 mars 2020", "score": 0.55},
+  {"label": "person", "text": "Mme Lambert", "score": 0.4}
+]

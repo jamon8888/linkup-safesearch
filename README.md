@@ -1,0 +1,204 @@
+# lexshield
+
+Local-first PII shield for legal dossiers, built on [xberg](https://github.com/xberg-io/xberg)
+(extraction + GLiNER NER + redaction). One binary, no server, nothing leaves the machine except
+**public legal references** you explicitly ask to verify.
+
+```
+dossier/ (pdf, docx, html, csv, eml, xlsx, zip ...)
+   │  1 extract        xberg: 100+ formats, MIME sniffing, quality score   (raw text stays in RAM)
+   │  2 detect+redact  xberg patterns + French patterns + known parties + GLiNER (optional)
+   │  3 vault          dossier-level tokens, AES-256-GCM + scrypt, saved BEFORE any file is written
+   │  4 analyze        language · YAKE keywords · extractive summary · chunks · embeddings
+   ▼                   — computed on the pseudonymized text only
+out/doc-001.md …  +  manifest.json        ──►  safe to hand to an LLM / agent / search index
+                                                     │
+        rehydrate  ◄── model answer with [PERSON_2] tokens ◄┘
+        cite       ──► Linkup /search (official domains only) ──► verified | unverifiable | not_found
+        find / forget ──► vault lookups and right-to-erasure
+```
+
+## Quick start (browser demo)
+
+```bash
+./install.sh --mock          # builds, installs ~/.local/bin/lexshield, opens http://127.0.0.1:7777
+./install.sh --with-gliner2  # + GLiNER2 PII model (~1.2 GB, Candle backend) in ~/.lexshield/models/gliner2-pii
+./install.sh --with-embeddings  # + multilingual-e5-base search embeddings (ONNX Runtime; ~1 GB model on first use)
+./install.sh --with-ocr      # + Tesseract OCR for scans/images (needs cmake and a C++ compiler)
+./install.sh --dry-run       # check prerequisites, change nothing
+```
+
+Needs Rust >= 1.92 (the script offers rustup), a C compiler, curl. Windows: use WSL2.
+`--mock` serves an **offline mock** of the Linkup API (a yellow MOCK banner stays on screen); drop it
+and set `LINKUP_API_KEY` (or paste the key in the page) to talk to the real API.
+
+The page has five tabs:
+
+- **Dossier**: drop several files or a folder (pdf, docx/doc, xlsx/xls/csv, pptx, odt, html, eml, txt, zip...), list the
+  known parties, switch detection layers on and off, run. For each document: what xberg extracted
+  (MIME, native/ocr/mixed, pages, tables, quality, warnings), a timed pipeline trace, the pseudonymized
+  text with every token coloured by the layer that found it, and the entity table (token, category,
+  layers, occurrences, ML score, original value behind a blur). A quality panel sums entities per
+  layer (with each layer's *unique* contribution), xberg regex hits per category, the ML detector's
+  candidates / kept / dropped counts and confidence histogram, and ML-only entities flagged for review.
+  On the sample dossier it also scores a gold file (PII leaked, public terms wrongly removed) and can
+  run a **layer ablation** (11 configurations) to show what each layer is worth.
+- **Search**: a RAG interface over the *pseudonymized* corpus (details below): hybrid keyword + multilingual-embedding
+  retrieval, an extractive answer whose every sentence is a numbered, re-verified quote, the cited span highlighted in
+  its passage, per-hit lexical/semantic ranks, optional LLM synthesis with verified quotes, a retrieval eval.
+- **Vault**: find / erase a person, rehydrate a model answer (unknown tokens stay visible).
+- **Citations**: extract legal citations, preview the exact requests, verify through Linkup.
+- **Research lab**: questions x arms experiment over `/search` (flash/fast/standard/deep x
+  searchResults/sourcedAnswer/structured) and `/research` (S/M/L/XL), with budget guard, official-domain
+  filter, `/fetch` grounding check, `/tasks` batch vs concurrent comparison, markdown report; plus an
+  API explorer for every documented operation (search, fetch, research, tasks, extract beta, credits).
+
+## CLI
+
+```bash
+export LEXSHIELD_PASSPHRASE='at-least-12-characters'      # never as a flag: it shows in `ps`
+
+lexshield ingest examples/dossier --out out --terms-file examples/parties.txt
+lexshield ingest dossier --regex email,iban --no-french --ner-dir ~/.lexshield/models/gliner2-pii
+lexshield eval   examples/dossier --gold examples/gold.json --terms-file examples/parties.txt   # exit 4 on any leak
+lexshield cite   out/doc-001.md --dry-run                   # see exactly what would leave the machine
+LINKUP_API_KEY=... lexshield cite out/doc-001.md            # verify the citations
+lexshield rehydrate answer.md --strict                      # put the real names back (fails on unknown tokens)
+lexshield find dupont                                       # what does the vault know?
+lexshield forget "marie curie" marie.curie@labo.fr          # dry run; add --yes to erase
+lexshield serve --mock-linkup                               # the browser demo
+```
+
+## Detection layers
+
+Every layer feeds one xberg redaction pass; the UI and `--regex/--no-french/--no-ml` switch them independently.
+
+| Layer | What it is | Catches |
+|---|---|---|
+| xberg regex | xberg's deterministic built-ins, validated (IBAN checksum, Luhn) | email, phone, iban, credit_card, ip_address, date_of_birth (+ ssn, postal_code, swift_bic, off by default) |
+| French patterns | regexes in `src/legal.rs` | spaced French phones, NIR, SIREN/SIRET, RG numbers, plates, birth dates |
+| Known parties | `--term LABEL=value` | names/companies the lawyer already knows: exact, every occurrence |
+| ML (optional) | GLiNER2 PII (Candle, `--features gliner2`) or GLiNER v2.5 ONNX (`--features gliner`) | names, addresses, ids nobody listed |
+
+xberg reads an *empty* category set as "all defaults" (including SWIFT/BIC), so "regex layer off" is
+implemented with a sentinel category; a unit test pins it.
+
+Attribution in the UI is **by value** (xberg only reports the final token): an entity is credited to every layer whose
+rule or finding matches that value.
+
+## All 42 model labels
+
+`fastino/gliner2-privacy-filter-PII-multi` is trained on 42 labels. All of them are wired (`src/detector.rs`, table `LABELS`):
+person, full_name, first_name, middle_name, last_name, date_of_birth, email, phone_number, address, street_address, city,
+state_or_region, postal_code, country, government_id, national_id_number, passport_number, drivers_license_number,
+license_number, tax_id, tax_number, bank_account, account_number, routing_number, iban, payment_card, card_number,
+card_expiry, card_cvv, username, ip_address, account_id, sensitive_account_id, password, secret, api_key, access_token,
+recovery_code, sensitive_date, document_date, expiration_date, transaction_date.
+
+Each label has a **mode**, set in the UI (Dossier > 3 > "Per-label handling", grouped, with bulk buttons) or on the CLI
+(`--label city=redact`, repeatable): `redact` (token in the text), `observe` (counted and listed in the UI for this run, left in the
+text, never written to the manifest) or `off`. Defaults redact everything except city, state_or_region, country, document_date and
+transaction_date, which are `observe` because they are rarely identifying alone and redacting them destroys legal reasoning
+("tribunal de commerce de Paris"). Tokens are grouped by family (all name labels -> `[PERSON_n]`, so one person stays one token).
+The quality panel shows, per label, candidates / kept / mean score, which labels never fired, and the observed values.
+
+**There is no organization, company or court label in this model.** Company names are covered only by known parties (step 2).
+
+## Search (RAG) over the corpus
+
+Every document you pseudonymize joins the corpus; "Build index" chunks, tokenises and embeds it. Only sanitized text is ever
+indexed, so chunks, keyword postings and vectors contain tokens, never originals. A query typed with a real name is mapped to
+tokens through the vault first (`Vault::pseudonymize`, longest match first, case-insensitive); "show original values" rehydrates
+the display only.
+
+- **Chunks**: sentence-aligned (~800 chars, one sentence of overlap), abbreviation-aware (`Cass. com.`, `art. 1240`, `L. 442-1`),
+  extractor-flattened headings split off, every chunk an exact substring of its document with byte/char offsets.
+- **Keyword**: BM25 (k1 1.2, b 0.75) on accent-folded, plural-folded terms; pseudonym tokens stay whole so `[PERSON_2]` is searchable.
+- **Dense**: through xberg embeddings, default preset `multilingual` (multilingual-e5-base, 768 d, 100+ languages) with the
+  `query: ` / `passage: ` prefixes E5 needs; `arctic-embed-m-v2.0` and `qwen3-embedding-0.6b` via `--embedder` (their query prefixes
+  come from xberg). Build with `--features embeddings` / `install.sh --with-embeddings`. `lexshield embed-check` loads the model and
+  checks with real vectors that a French question lands closer to an English answer than to unrelated text.
+- **Without** the feature the index uses a spelling-only hashing embedder, and the page says so (it will not find an English
+  passage for a French question). If the model fails to load, the index still builds keyword-only and shows the error.
+- **Hybrid**: reciprocal-rank fusion (k 60) of the top 50 of each. Each hit shows its keyword rank, semantic rank and cosine; a hit
+  with no keyword match is labelled "semantic-only". The only cut-off is cosine <= 0.
+- **Answer**: *extractive*. The best sentences of the best chunks, in document order, each cited as `[n]` with
+  `(document, char start, char end)`. The page re-reads the document at that span and shows `re-read ✓`; headings are never answers.
+  Nothing is generated, so nothing can be invented; the selection is a ranking, not understanding.
+- **Optional LLM synthesis** (off unless you set `LEXSHIELD_LLM_KEY`, then chosen per query; `LEXSHIELD_LLM_FORMAT` anthropic|openai,
+  `LEXSHIELD_LLM_URL`, `LEXSHIELD_LLM_MODEL`; defaults to the Anthropic Messages API, `claude-sonnet-5-5`): the top 5 sanitized passages
+  are sent (egress guard: refused if any original value is in them; the UI shows the endpoint). The model must return claims with
+  verbatim quotes; each quote is located word for word in the corpus. A claim is "grounded" only if it has quotes and all of them
+  are found; the rest are shown as NOT grounded. This proves the quotes are real, **not** that the claim follows from them.
+- **Authorities**: "Verify the authorities in these passages with Linkup" sends only the legal references found in the cited passages.
+- **Retrieval check**: nine labelled queries (FR, EN, ES, cross-language, one with a real name) against the sample corpus
+  (`examples/rag-gold.json`): hit@1 / hit@3 / MRR for hybrid, keyword and semantic.
+
+## Design decisions (each one fixes something that bites in practice)
+
+| Decision | Why |
+|---|---|
+| Redact **then** chunk/embed/summarize | An embedding of raw text encodes the PII you removed. |
+| `use_cache: false` | xberg's disk cache would persist raw, un-redacted extraction results. |
+| Re-allocate tokens at **dossier** level | xberg numbers tokens per pass: two documents would each hold a different `[PERSON_1]`. |
+| Vault saved **before** the sanitized file is written | Invariant: no output file exists whose tokens are missing from the on-disk vault. |
+| File names go through the vault (`doc-001`) | `Contrat_Dupont.pdf` is PII. Error messages are scrubbed of paths too. |
+| `forget` leaves **tombstones** | A forgotten token number must never be reassigned, or old files would rehydrate to the wrong person. |
+| Known parties (`--term`) on top of GLiNER | The lawyer always knows the parties: 100% recall on the names that matter, whatever the model does. |
+| BIC/SWIFT not redacted | The pattern matches any 8-letter capital word (`SERVICES`) and identifies a bank, not a person. |
+| Public references are **not** redacted | The reasoning needs them and `cite` verifies them. |
+| `cite` sends only the citation, behind an **egress guard** | The guard refuses any outbound text containing a vault token or an original value. |
+| "verified" requires an **official-domain URL** | A model's "yes, it exists" is not evidence. No official source → `unverifiable`. |
+
+## What was verified, and what was not
+
+Verified in the build sandbox (`cargo test`: 70+ tests, `cargo clippy` clean; release build through
+`install.sh`; the server driven in headless Chrome):
+
+- extraction of txt, html, csv, docx, **xlsx** and **text PDF** (uploaded together through the page);
+- French patterns, known parties, xberg regex layer, layer toggles, no original value in any output file or manifest;
+- per-entity layer attribution, pipeline trace, gold evaluation (sample dossier: 17/17 planted values removed, 0/8 public
+  terms lost with all layers; 13/17 without known parties; `SWIFT/BIC` on wrongly removes "SERVICES");
+- lossless rehydration, encrypted vault, erasure with tombstones, citation extraction, egress guard (also on the API explorer
+  and on experiment questions), host/token checks on the local server (no token or wrong Host: 403);
+- the whole Linkup client (all endpoints, validation, error envelope, retry rules, budget guard, throttle), the
+  experiment harness and the UI, **against the offline mock**.
+
+**Not verified:**
+
+- **Live Linkup.** The sandbox blocks `api.linkup.so`. The client follows the public documentation
+  (read December 2026) and is tested against a mock written from the same documentation, so a shared misreading
+  would pass both. First real run: use `--budget` small, check `/credits/balance` before and after (the report shows the
+  measured difference next to the estimate). Costs in reports are the published price table, not billing data.
+  `/extract` is closed beta: expect 403 unless enabled. The mock's latencies, sources and answers say nothing about Linkup.
+- **GLiNER / GLiNER2 inference.** The sandbox cannot download model weights or the ONNX runtime. The GLiNER2 (Candle) path builds with `--features gliner2` and its filtering is unit-tested; the ONNX path was
+  type-checked only. Neither ever ran a model: until you run it, treat ML as unproven. The
+  `fastino/gliner2-privacy-filter-PII-multi` card itself reports low precision on its benchmark and synthetic training
+  data: use the layer ablation and gold file on **your** documents, and keep known parties as the safety net.
+- **OCR.** Built behind `--features ocr` but not compiled here (the Tesseract/Leptonica source download is blocked).
+  Without the feature a PNG fails with a clear message and a scanned PDF yields no text (the UI says so).
+- **Embedding models.** Never run here (the ONNX Runtime and Hugging Face downloads are blocked). The model call
+  (`xberg::embed_texts_async`, E5 prefixes, batching) type-checks against xberg's static backend with the same API, but no
+  multilingual-e5 / arctic / qwen3 vector was ever computed, so **multilingual retrieval quality is unmeasured**. What *is* tested:
+  chunking, BM25, RRF, citations, the extractive answer, the cross-language plumbing (with a hand-written concept lexicon, a clearly
+  labelled TEST DOUBLE: it proves the wiring, not the model), and the honest fallbacks. Run `lexshield embed-check` and the
+  retrieval check on your machine before trusting it. The reranker xberg offers (`bge-reranker-v2-m3`) is not wired.
+- **LLM synthesis** is tested against a mock endpoint (both API formats, quote verification, egress block), never against a real model.
+- **The 42 labels on the real model.** The mapping, modes, filters, stats and UI are tested with a fixed-detection test double
+  (`--ner-fixture examples/ner-fixture.json`, labelled in the UI); the model has never run here, so which labels it actually fires,
+  and how well, is unknown until you run it on your documents (the per-label table is there for that).
+
+## Known limits
+
+- Variants of a name (`M. Dupont`, `Jean D.`) get their own tokens unless you list them as terms.
+- `forget` erases what you name. A person is several vault entries (name, email, phone, IBAN);
+  linked identifiers are not discovered for you, so always read the dry run.
+- Tokens inside sanitized text are plain `[CATEGORY_N]`; a source document that already contains
+  such a literal would be confused with a token.
+- xberg may allocate a token for a match that overlaps a longer one and is then dropped (a stray
+  `[PERSON_1]="Dupont"` in the vault). Harmless, but the numbering has gaps.
+- The gold file is a small synthetic benchmark: it detects regressions and compares layers, it does not estimate accuracy on real dossiers.
+- Language detection on tiny tables is noisy (a two-row xlsx was tagged `afr`).
+- Address, street and company names are only caught by known parties or the ML layer; the ML model has no organization label.
+- Search keeps the corpus in memory (rebuild after a restart), does exact-scan cosine (fine for a dossier, not for millions of chunks), and has no reranker.
+- Sequential ingestion; fine for a dossier, not tuned for thousands of files.
