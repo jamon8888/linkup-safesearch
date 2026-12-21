@@ -52,7 +52,8 @@ jobs:
   build-macos-silicon:
     name: macOS Apple Silicon
     needs: [build-ui]
-    runs-on: macos-latest
+    # Pin the arm64 image instead of relying on the capacity-sensitive floating alias.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
