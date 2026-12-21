@@ -1,0 +1,159 @@
+name: CI and releases
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  checks:
+    name: Rust checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Tests
+        run: cargo test --locked --no-default-features
+
+  build-macos-silicon:
+    name: macOS Apple Silicon
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        run: cargo build --release --locked --features gliner2,embeddings
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/linkup-safesearch dist/linkup-safesearch-macos-aarch64
+          chmod +x dist/linkup-safesearch-macos-aarch64
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-macos-aarch64
+          path: dist/linkup-safesearch-macos-aarch64
+
+  build-macos-intel:
+    name: macOS Intel
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        run: cargo build --release --locked --features gliner2,embeddings
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/linkup-safesearch dist/linkup-safesearch-macos-x86_64
+          chmod +x dist/linkup-safesearch-macos-x86_64
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-macos-x86_64
+          path: dist/linkup-safesearch-macos-x86_64
+
+  package-macos-universal:
+    name: macOS universal binary
+    needs: [build-macos-silicon, build-macos-intel]
+    runs-on: macos-14
+    steps:
+      - name: Download Apple Silicon binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-macos-aarch64
+          path: dist
+      - name: Download Intel binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-macos-x86_64
+          path: dist
+      - name: Create universal binary
+        run: |
+          lipo -create \
+            dist/linkup-safesearch-macos-aarch64 \
+            dist/linkup-safesearch-macos-x86_64 \
+            -output dist/linkup-safesearch-macos-universal
+          chmod +x dist/linkup-safesearch-macos-universal
+          file dist/linkup-safesearch-macos-universal
+      - name: Upload universal artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-macos-universal
+          path: dist/linkup-safesearch-macos-universal
+
+  build-windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        shell: pwsh
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        shell: pwsh
+        run: cargo build --release --locked --features gliner2,embeddings
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\linkup-safesearch.exe dist\linkup-safesearch-windows-x86_64.exe
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-windows-x86_64
+          path: dist/linkup-safesearch-windows-x86_64.exe
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [checks, package-macos-universal, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS universal binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-macos-universal
+          path: dist
+      - name: Download macOS aarch64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-macos-aarch64
+          path: dist
+      - name: Download macOS x86_64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-macos-x86_64
+          path: dist
+      - name: Download Windows binary
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-windows-x86_64
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --generate-notes \
+            dist/linkup-safesearch-macos-universal \
+            dist/linkup-safesearch-macos-aarch64 \
+            dist/linkup-safesearch-macos-x86_64 \
+            dist/linkup-safesearch-windows-x86_64.exe
