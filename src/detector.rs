@@ -398,8 +398,11 @@ impl LabelPolicy {
 }
 
 /// Largest text window handed to the model at once (characters).
+/// xberg truncates each detect() call at GLINER_WINDOW_TOKENS = 512. ~4 chars/token in
+/// Latin text, so 1800 chars ~= 450 tokens: safely under the limit, with ~1.5x fewer
+/// inference calls than 1200 (Context7: GLiNER2 chunk_size ~384 words / CPU tuning).
 #[cfg(feature = "gliner2")]
-const WINDOW_CHARS: usize = 1200;
+const WINDOW_CHARS: usize = 1800;
 /// Anything shorter is noise ("M.", "Me") and would over-match as a literal.
 const MIN_TEXT_CHARS: usize = 3;
 
@@ -488,7 +491,14 @@ pub enum Detector {
 #[cfg(feature = "gliner2")]
 pub struct Gliner2 {
     backend: xberg::text::ner::candle::CandleBackend,
+    /// Cache of finalized detections keyed by (content, min_score, active labels).
+    /// Re-ingesting an unchanged document reuses the (expensive) model inference.
+    cache: std::sync::Mutex<std::collections::HashMap<u64, Detection>>,
 }
+
+/// Max cached documents; older entries are evicted wholesale when full.
+#[cfg(feature = "gliner2")]
+const DETECT_CACHE_MAX: usize = 64;
 
 impl Detector {
     pub fn name(&self) -> &'static str {
@@ -514,7 +524,10 @@ impl Detector {
         }
         let backend = xberg::text::ner::candle::CandleBackend::from_local(model_dir, lora_dir)
             .map_err(|e| anyhow::anyhow!("loading GLiNER2 model: {e}"))?;
-        Ok(Detector::Gliner2(Gliner2 { backend }))
+        Ok(Detector::Gliner2(Gliner2 {
+            backend,
+            cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }))
     }
 
     #[cfg(not(feature = "gliner2"))]
@@ -554,6 +567,29 @@ impl Detector {
         min_score: f32,
         policy: &LabelPolicy,
     ) -> Result<Detection> {
+        // Detection cache: an unchanged document with the same policy skips model inference.
+        #[cfg(feature = "gliner2")]
+        let cache_key: Option<u64> = if let Detector::Gliner2(g) = self {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            content.hash(&mut h);
+            min_score.to_bits().hash(&mut h);
+            for label in policy.active() {
+                label.hash(&mut h);
+            }
+            let key = h.finish();
+            if let Some(hit) = g.cache.lock().expect("detect cache").get(&key) {
+                eprintln!(
+                    "[TRACE] GLiNER2 cache HIT ({} chars), skipping inference",
+                    content.chars().count()
+                );
+                return Ok(hit.clone());
+            }
+            Some(key)
+        } else {
+            None
+        };
+
         let mut candidates = Vec::new();
         #[allow(unused_mut)]
         let mut windows_used = 1usize;
@@ -571,12 +607,28 @@ impl Detector {
                     .collect();
                 let parts = windows(content, WINDOW_CHARS);
                 windows_used = parts.len();
-                for window in parts {
+                let detect_start = std::time::Instant::now();
+                eprintln!(
+                    "[TRACE] GLiNER2 detect: {} window(s), {} label(s), {} chars",
+                    windows_used,
+                    categories.len(),
+                    content.chars().count()
+                );
+                for (wi, window) in parts.into_iter().enumerate() {
+                    let win_start = std::time::Instant::now();
                     let entities = g
                         .backend
                         .detect(window, &categories)
                         .await
                         .map_err(|e| anyhow::anyhow!("GLiNER2 inference: {e}"))?;
+                    eprintln!(
+                        "[TRACE] GLiNER2 window {}/{}: {} entities in {:?} (total {:?})",
+                        wi + 1,
+                        windows_used,
+                        entities.len(),
+                        win_start.elapsed(),
+                        detect_start.elapsed()
+                    );
                     for e in entities {
                         let label = match e.category {
                             xberg::EntityCategory::Custom(label) => label,
@@ -592,12 +644,25 @@ impl Detector {
             }
         }
         let (findings, observed, stats) = finalize(candidates, content, min_score, policy);
-        Ok(Detection {
+        let detection = Detection {
             findings,
             observed,
             stats,
             windows: windows_used,
-        })
+        };
+        #[cfg(feature = "gliner2")]
+        if let (Detector::Gliner2(g), Some(key)) = (self, cache_key) {
+            let mut cache = g.cache.lock().expect("detect cache");
+            if cache.len() >= DETECT_CACHE_MAX {
+                cache.clear();
+            }
+            cache.insert(key, detection.clone());
+            eprintln!(
+                "[TRACE] GLiNER2 cache MISS: stored detection ({} entries)",
+                cache.len()
+            );
+        }
+        Ok(detection)
     }
 }
 
@@ -847,8 +912,11 @@ mod tests {
             cand("postal_code", "75002", Some(0.9)),
             cand("password", "hunter2xx", Some(0.6)),
         ];
-        // defaults: places observed, everything else redacted
-        let (out, observed, stats) = finalize(cands.clone(), content, 0.5, &LabelPolicy::default());
+        // Explicit policy for this finalize() unit test: places observed, rest redacted.
+        let mut policy = LabelPolicy::all(LabelMode::Redact);
+        policy.0.insert("city".into(), LabelMode::Observe);
+        policy.0.insert("country".into(), LabelMode::Observe);
+        let (out, observed, stats) = finalize(cands.clone(), content, 0.5, &policy);
         let redacted: Vec<&str> = out.iter().map(|f| f.text.as_deref().unwrap()).collect();
         assert_eq!(redacted, vec!["Jean Dupont", "75002", "hunter2xx"]);
         assert_eq!(

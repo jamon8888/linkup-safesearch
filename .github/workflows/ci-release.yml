@@ -1,1 +1,167 @@
-name: CI
+name: CI and releases
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  checks:
+    name: Rust checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Tests
+        run: cargo test --locked --no-default-features
+
+  build-ui:
+    name: Build Astryx React UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/react/package-lock.json
+      - name: Install UI dependencies
+        working-directory: ui/react
+        run: npm ci
+      - name: Build UI
+        working-directory: ui/react
+        run: npm run build
+      - name: Upload UI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-ui
+          path: ui/react/dist/
+
+  build-macos-silicon:
+    name: macOS Apple Silicon
+    needs: [build-ui]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        run: cargo build --release --locked --features gliner2,embeddings
+      - name: Download UI
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-ui
+          path: dist/ui/react/dist
+      - name: Package
+        run: |
+          mkdir -p dist/bin
+          cp target/release/linkup-safesearch dist/bin/linkup-safesearch
+          chmod +x dist/bin/linkup-safesearch
+          cd dist && tar -czf ../linkup-safesearch-macos-aarch64.tar.gz .
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-macos-aarch64
+          path: linkup-safesearch-macos-aarch64.tar.gz
+
+  build-macos-intel:
+    name: macOS Intel
+    needs: [build-ui]
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        run: cargo build --release --locked --features gliner2,embeddings
+      - name: Download UI
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-ui
+          path: dist/ui/react/dist
+      - name: Package
+        run: |
+          mkdir -p dist/bin
+          cp target/release/linkup-safesearch dist/bin/linkup-safesearch
+          chmod +x dist/bin/linkup-safesearch
+          cd dist && tar -czf ../linkup-safesearch-macos-x86_64.tar.gz .
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-macos-x86_64
+          path: linkup-safesearch-macos-x86_64.tar.gz
+
+  build-windows:
+    name: Windows x64
+    needs: [build-ui]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        shell: pwsh
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        shell: pwsh
+        run: cargo build --release --locked --features gliner2,embeddings
+      - name: Download UI
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-ui
+          path: dist\ui\react\dist
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\bin | Out-Null
+          Copy-Item target\release\linkup-safesearch.exe dist\bin\linkup-safesearch.exe
+          Compress-Archive -Path dist\* -DestinationPath linkup-safesearch-windows-x86_64.zip
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkup-safesearch-windows-x86_64
+          path: linkup-safesearch-windows-x86_64.zip
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [checks, build-macos-silicon, build-macos-intel, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS aarch64
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-macos-aarch64
+          path: dist
+      - name: Download macOS x86_64
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-macos-x86_64
+          path: dist
+      - name: Download Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: linkup-safesearch-windows-x86_64
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --generate-notes \
+            dist/linkup-safesearch-macos-aarch64.tar.gz \
+            dist/linkup-safesearch-macos-x86_64.tar.gz \
+            dist/linkup-safesearch-windows-x86_64.zip

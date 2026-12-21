@@ -636,8 +636,15 @@ async fn process(
 
 /// Run the pipeline over `opts.inputs`; writes `<out>/doc-NNN.md`, `manifest.json` and the vault.
 pub async fn run(opts: &IngestOptions) -> Result<Manifest> {
+    let run_start = Instant::now();
+    eprintln!("[TRACE] ingest::run: start");
     std::fs::create_dir_all(&opts.out_dir)?;
     let files = collect_files(&opts.inputs, &opts.out_dir)?;
+    eprintln!(
+        "[TRACE] ingest::run: {} files collected in {:?}",
+        files.len(),
+        run_start.elapsed()
+    );
     if files.is_empty() {
         bail!("no input files found");
     }
@@ -645,6 +652,11 @@ pub async fn run(opts: &IngestOptions) -> Result<Manifest> {
     let mut manifest = Manifest::default();
 
     for (path, display) in files {
+        eprintln!(
+            "[TRACE] ingest::run: processing {:?} (elapsed {:?})",
+            display,
+            run_start.elapsed()
+        );
         // File names are PII too (client names): they go through the vault like any other value.
         let doc_token = vault.register(DOC_CATEGORY, &display);
         let n = parse_token(&doc_token).map(|(_, n)| n).unwrap_or(0);

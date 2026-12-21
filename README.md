@@ -1,9 +1,15 @@
 # Linkup SafeSearch
 
-Local-first PII shield for legal dossiers, built on [xberg](https://github.com/xberg-io/xberg)
-(extraction + GLiNER NER + redaction). One binary and a local browser demo. Linkup receives only
-public legal references when requested; optional NVIDIA synthesis receives sanitized passages only
-when selected in Search.
+**Local-first PII shield for legal dossiers, with Linkup at the center of the research experience.**
+Built on [xberg](https://github.com/xberg-io/xberg) (extraction + GLiNER2 NER + redaction).
+One binary, a local browser demo, and a real Linkup integration: local RAG finds the exact,
+re-read quotes in your pseudonymized dossier, then **only the clean public question** is sent to
+Linkup's live `/search` — optionally grounded with the legal authorities extracted locally.
+Optional NVIDIA synthesis receives sanitized passages only when you select it.
+
+> **Linkup is the web half of the product, not an optional demo stub.** The default install builds
+> the live API path (`LINKUP_API_KEY` from the ignored `.env`). The offline mock (`--mock-linkup`)
+> is hidden and only for tests.
 
 ```
 dossier/ (pdf, docx, html, csv, eml, xlsx, zip ...)
@@ -28,6 +34,48 @@ py install.py                 # Windows PowerShell
 python3 install.py --with-ocr # opt into Tesseract OCR when its native dependencies are available
 python3 install.py --dry-run  # print the plan without changing anything
 ```
+
+### Let an agent install it for you (Claude Code / Codex)
+
+If you have [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or
+[OpenAI Codex](https://developers.openai.com/codex/) installed, paste this prompt into the agent
+in an empty folder. It installs the whole app from GitHub (real release binary + Astryx React UI
++ models + API onboarding) without you doing anything else:
+
+```text
+Install Linkup SafeSearch on this machine from https://github.com/jamon8888/linkup-safesearch.
+Do exactly this, in order, and report each step:
+
+1. Detect the OS (macOS or Windows) and the CPU architecture (Intel x86_64 or Apple Silicon arm64).
+2. Download the matching RELEASE package from the latest GitHub release
+   (https://github.com/jamon8888/linkup-safesearch/releases/latest):
+   - macOS Intel:      linkup-safesearch-macos-x86_64.tar.gz
+   - macOS Silicon:    linkup-safesearch-macos-aarch64.tar.gz
+   - Windows x64:      linkup-safesearch-windows-x86_64.zip
+   Verify each archive contains bin/linkup-safesearch(.exe) and ui/react/dist/index.html.
+   If no matching package exists, build from source with:
+     cargo build --release --locked --features gliner2,embeddings
+     cd ui/react && npm ci && npm run build
+3. Extract it into a stable folder (e.g. ~/.local/linkup-safesearch on macOS,
+   %LOCALAPPDATA%\LinkupSafeSearch on Windows). Make the binary executable.
+4. Ask me (hidden input, never echoed) for LINKUP_API_KEY and NVIDIA_API_KEY (optional).
+   Write them only to .env next to the binary, with owner-only permissions. Never print them.
+5. Download the two local model caches into ~/.linkup-safesearch/models:
+   - gliner2-privacy-filter-PII-multi (fastino), files:
+     config.json, encoder_config/config.json, tokenizer.json, tokenizer_config.json, model.safetensors
+   - intfloat/multilingual-e5-base, files:
+     config.json, tokenizer.json, tokenizer_config.json, special_tokens_map.json, model.safetensors
+   Use resumable downloads; verify model.safetensors > 1 GB for both. If they already exist, skip.
+6. Verify: run "linkup-safesearch --version" then "linkup-safesearch embed-check".
+7. Start the demo: "linkup-safesearch serve --port 7777" (binds 127.0.0.1 only).
+   Tell me the URL http://127.0.0.1:7777/ and that the passphrase is entered in the browser.
+
+Constraints: never print API keys, passphrases, or raw dossier text. Do not use the offline
+mock. If any step fails, explain precisely which one and why, and stop — do not guess.
+```
+
+The interactive installer (`install.py`) does the same thing with a keyboard TUI if you prefer
+to drive it yourself.
 
 `install.py` is the canonical cross-platform installer. In a real terminal it opens a
 dependency-free keyboard TUI (`↑`/`↓`, `Enter`, `Esc`) for OCR and dependency choices,
@@ -74,6 +122,72 @@ The page has six tabs:
   searchResults/sourcedAnswer/structured) and `/research` (S/M/L/XL), with budget guard, official-domain
   filter, `/fetch` grounding check, `/tasks` batch vs concurrent comparison, markdown report; plus an
   API explorer for every documented operation (search, fetch, research, tasks, extract beta, credits).
+
+## Linkup: the live research backend
+
+Everything about the public web research goes through one audited client (`src/linkup.rs`),
+base URL `https://api.linkup.so/v1` (override with `LINKUP_BASE_URL`). The demo calls the
+**real API by default**; Linkup receives only public legal references, never dossier text.
+
+### The combined flow (Workspace tab)
+
+1. **Local RAG first.** The question is pseudonymized through the vault (`Vault::pseudonymize`,
+   longest match first), then hybrid BM25 + dense retrieval runs over sanitized chunks only.
+   The extractive answer is made of verbatim, re-verified quotes, each with a citation number.
+2. **Public authorities.** `cite::extract` pulls legal references (`article 1240 du Code civil`,
+   `L. 442-1 du code de commerce`, …) from the *pseudonymized* passages. Those are public.
+3. **Egress guard, then Linkup.** `build_linkup_query` strips every `[TOKEN]`, keeps the public
+   question and appends the authorities (once each). `linkup::guard_text` + `guard_json` refuse
+   the call if any vault original or token would leave. The exact outbound JSON is previewed in
+   the UI before and after the call — **no passage text, no `[TOKEN]`, no original is sent**.
+4. **Verification.** Sources come back with titles/snippets/URLs; each can be opened through the
+   guarded `/fetch`. Optional `cite::verify_all` checks the local authorities with extra `/search`
+   calls restricted to official domains. A grounded quote proves the quote exists — it does not
+   prove a generated legal claim is correct.
+
+### Endpoints exposed
+
+The client covers all documented operations, each with request validation, a typed error envelope,
+retry rules, and cost accounting:
+
+| Operation | Method / path | Used for |
+| --- | --- | --- |
+| `search` | `POST /search` | depth `flash/fast/standard/deep` × output `searchResults/sourcedAnswer/structured` |
+| `fetch` | `POST /fetch` | open a source and ground a citation |
+| `research` | `POST /research`, `GET /research/{id}`, `GET /research` | S/M/L/XL long-form research |
+| `tasks` | `POST /tasks`, `GET /tasks/{id}`, `GET /tasks` | batch vs concurrent comparison |
+| `extract` | `POST /extract`, `GET /extract/{id}`, `GET /extract` | closed beta (expect 403 unless enabled) |
+| `credits` | `GET /credits/balance` | balance before/after a call |
+
+### Guardrails and cost control
+
+- **Official-domain restriction** (`include_domains`) defaults to `legifrance.gouv.fr`,
+  `courdecassation.fr`, `conseil-etat.fr`, `conseil-constitutionnel.fr`, `eur-lex.europa.eu`,
+  `curia.europa.eu`, `hudoc.echr.coe.int`, `cnil.fr`. A citation is verified only from a
+  qualifying official-domain source (`cite::host_is_official`).
+- **Budget guard**: every call is estimated from the published price table and refused before any
+  network I/O once the per-run budget is spent (`Client::with_budget`, default guard on `/ask` is
+  $0.50). Costs are *estimates*, not billing data — confirm with `/credits/balance`.
+- **No egress elsewhere**: CSP `connect-src 'self'`, `127.0.0.1` bind only, Host check (anti-DNS-
+  rebinding), per-run token header on every `/api` call. Raw dossier text never enters a cache,
+  manifest, search index, embedding, log, trace or agent prompt.
+
+## Backend map (technical and functional)
+
+| Layer | Implementation | Feature flag | What it guarantees |
+| --- | --- | --- | --- |
+| **Extraction** | xberg (PDF, DOCX, XLSX, PPTX, ODT, HTML, EML, archives, 100+ formats) | `xberg` features in `Cargo.toml` | MIME/native/OCR/mixed, pages, tables, quality score; raw text stays in RAM |
+| **OCR** | Tesseract + Leptonica via xberg | `ocr` | scanned PDFs/images (needs native Tesseract/CMake; off by default) |
+| **Detection layers** | xberg deterministic regex, French identifier patterns, known parties, GLiNER2 | `gliner2` | per-entity layer attribution; ML-only entities flagged for review |
+| **ML detector** | `fastino/gliner2-privacy-filter-PII-multi` via Candle, 42 labels | `gliner2` | names/ids nobody listed; results fed back as xberg external findings |
+| **Embeddings / search** | `multilingual-e5-base` (XLM-Roberta, 768 d) via Candle, E5 `query: `/`passage: ` prefixes | `embeddings` | real dense vectors on CPU, 100+ languages, hybrid RRF with BM25 |
+| **Vault / erasure** | AES-256-GCM + scrypt, tombstones, stable token numbers | always | encrypted token↔original map, saved before any output; erasure never reuses a token |
+| **Citation** | regex extract + official-domain verification via Linkup | always | verified / unverifiable / not_found against qualifying sources |
+| **Web research** | Linkup client (`/search`, `/fetch`, `/research`, `/tasks`, `/extract`, `/credits`) | always | egress guard, budget guard, official-domain filter, typed validation |
+| **Optional synthesis** | NVIDIA Nemotron (Anthropic/OpenAI formats also parsed) | env `NVIDIA_API_KEY` | quote verification, egress block; sanitized passages only |
+| **HTTP demo** | axum, 6 tabs, per-run token, strict CSP | always | local-only browser UI; no cross-site or cross-origin egress |
+| **UI** | Astryx React 19 design system (`@astryxdesign/core`, StyleX), built with Vite | npm build | accessible, themeable components for every tab |
+| **Offline doubles** | mock Linkup + fixed detector fixture | test only | wiring tests, explicitly labelled — not a claim about live quality |
 
 ## CLI
 
