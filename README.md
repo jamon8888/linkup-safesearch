@@ -35,6 +35,48 @@ python3 install.py --with-ocr # opt into Tesseract OCR when its native dependenc
 python3 install.py --dry-run  # print the plan without changing anything
 ```
 
+### Let an agent install it for you (Claude Code / Codex)
+
+If you have [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or
+[OpenAI Codex](https://developers.openai.com/codex/) installed, paste this prompt into the agent
+in an empty folder. It installs the whole app from GitHub (real release binary + Astryx React UI
++ models + API onboarding) without you doing anything else:
+
+```text
+Install Linkup SafeSearch on this machine from https://github.com/jamon8888/linkup-safesearch.
+Do exactly this, in order, and report each step:
+
+1. Detect the OS (macOS or Windows) and the CPU architecture (Intel x86_64 or Apple Silicon arm64).
+2. Download the matching RELEASE package from the latest GitHub release
+   (https://github.com/jamon8888/linkup-safesearch/releases/latest):
+   - macOS Intel:      linkup-safesearch-macos-x86_64.tar.gz
+   - macOS Silicon:    linkup-safesearch-macos-aarch64.tar.gz
+   - Windows x64:      linkup-safesearch-windows-x86_64.zip
+   Verify each archive contains bin/linkup-safesearch(.exe) and ui/react/dist/index.html.
+   If no matching package exists, build from source with:
+     cargo build --release --locked --features gliner2,embeddings
+     cd ui/react && npm ci && npm run build
+3. Extract it into a stable folder (e.g. ~/.local/linkup-safesearch on macOS,
+   %LOCALAPPDATA%\LinkupSafeSearch on Windows). Make the binary executable.
+4. Ask me (hidden input, never echoed) for LINKUP_API_KEY and NVIDIA_API_KEY (optional).
+   Write them only to .env next to the binary, with owner-only permissions. Never print them.
+5. Download the two local model caches into ~/.linkup-safesearch/models:
+   - gliner2-privacy-filter-PII-multi (fastino), files:
+     config.json, encoder_config/config.json, tokenizer.json, tokenizer_config.json, model.safetensors
+   - intfloat/multilingual-e5-base, files:
+     config.json, tokenizer.json, tokenizer_config.json, special_tokens_map.json, model.safetensors
+   Use resumable downloads; verify model.safetensors > 1 GB for both. If they already exist, skip.
+6. Verify: run "linkup-safesearch --version" then "linkup-safesearch embed-check".
+7. Start the demo: "linkup-safesearch serve --port 7777" (binds 127.0.0.1 only).
+   Tell me the URL http://127.0.0.1:7777/ and that the passphrase is entered in the browser.
+
+Constraints: never print API keys, passphrases, or raw dossier text. Do not use the offline
+mock. If any step fails, explain precisely which one and why, and stop — do not guess.
+```
+
+The interactive installer (`install.py`) does the same thing with a keyboard TUI if you prefer
+to drive it yourself.
+
 `install.py` is the canonical cross-platform installer. In a real terminal it opens a
 dependency-free keyboard TUI (`↑`/`↓`, `Enter`, `Esc`) for OCR and dependency choices,
 then asks for the Linkup and optional NVIDIA keys with hidden input. It writes keys only
