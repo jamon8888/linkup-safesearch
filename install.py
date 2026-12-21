@@ -438,6 +438,22 @@ def cargo_target_directory() -> Path:
     return Path(json.loads(output)["target_directory"])
 
 
+def build_ui() -> None:
+    """Build the Astryx React UI. Skipped gracefully when Node is unavailable."""
+    ui_dir = ROOT / "ui" / "react"
+    if not (ui_dir / "package.json").exists():
+        return
+    npm = "npm.cmd" if IS_WINDOWS else "npm"
+    if not command_exists(npm):
+        warn("Node/npm not found: the demo will use the built-in vanilla UI.")
+        return
+    say("Building the Astryx React UI (npm ci && npm run build).")
+    subprocess.run([npm, "ci"], cwd=ui_dir, check=True)
+    subprocess.run([npm, "run", "build"], cwd=ui_dir, check=True)
+    if not (ui_dir / "dist" / "index.html").exists():
+        fail("UI build did not produce ui/react/dist/index.html")
+
+
 def build(ocr: bool) -> Path:
     features = ["gliner2", "embeddings"]
     if ocr:
@@ -544,6 +560,7 @@ def main() -> None:
     onboard_keys(args.skip_keys)
     model_files(NER_DIR, NER_REPO, NER_FILES, NER_MIN_BYTES)
     model_files(EMBED_DIR, EMBED_REPO, EMBED_FILES, EMBED_MIN_BYTES)
+    build_ui()
     binary = install_binary(build(ocr))
 
     print("\nInstallation complete.")

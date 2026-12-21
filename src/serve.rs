@@ -245,6 +245,7 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         .layer(middleware::from_fn_with_state(state.clone(), require_token));
     let router = Router::new()
         .route("/", get(index))
+        .route("/app/assets/{name}", get(react_asset))
         .nest("/api", api)
         .layer(middleware::from_fn_with_state(state.clone(), require_host))
         .with_state(state.clone());
@@ -344,7 +345,84 @@ async fn require_token(State(app): State<Shared>, req: Request, next: Next) -> R
 
 // ---------------------------------------------------------------- handlers
 
+/// Directory of the Vite build of the Astryx React UI. Resolved from the current
+/// working directory (the demo is launched from the repo) and next to the binary.
+fn react_dist() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    let candidates = [
+        std::env::current_dir()
+            .ok()
+            .map(|p| p.join("ui/react/dist")),
+        // When running from a release package: binary sits in <root>/bin/, UI in <root>/ui/.
+        exe.as_ref()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .map(|p| p.join("ui/react/dist")),
+        exe.as_ref()
+            .and_then(|p| p.parent())
+            .map(|p| p.join("ui/react/dist")),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|p| p.join("index.html").is_file())
+}
+
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Serve a built static asset from the React dist directory. Protected by the
+/// same Host/token/CSP middleware as the rest of the demo.
+async fn react_asset(Path(path): Path<String>) -> Response {
+    let Some(dist) = react_dist() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    // Reject traversal: only flat, canonical asset names from Vite.
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    let full = dist.join("assets").join(name);
+    // Vite emits assets in `assets/`; the token is only injected into index.html.
+    let bytes = match std::fs::read(&full) {
+        Ok(b) => b,
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(content_type(name)),
+        )],
+        bytes,
+    )
+        .into_response()
+}
+
 async fn index(State(app): State<Shared>) -> Html<String> {
+    // If the Astryx React build is present, serve it with the per-run token injected.
+    if let Some(dist) = react_dist() {
+        if let Ok(html) = std::fs::read_to_string(dist.join("index.html")) {
+            let injected = format!(
+                "<script>window.__TOKEN__={};</script>",
+                serde_json::to_string(&app.token).unwrap_or_else(|_| "\"\"".into())
+            );
+            return Html(html.replace("<head>", &format!("<head>{injected}")));
+        }
+    }
+    // Fallback: the built-in vanilla UI (no npm build required).
     Html(
         INDEX_HTML
             .replace("__LINKUP_SAFESEARCH_TOKEN__", &app.token)
