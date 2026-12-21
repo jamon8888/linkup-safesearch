@@ -121,7 +121,7 @@ The page has six tabs:
 - **Research lab**: questions x arms experiment over `/search` (flash/fast/standard/deep x
   searchResults/sourcedAnswer/structured) and `/research` (S/M/L/XL), with budget guard, official-domain
   filter, `/fetch` grounding check, `/tasks` batch vs concurrent comparison, markdown report; plus an
-  API explorer for every documented operation (search, fetch, research, tasks, extract beta, credits).
+  API explorer for every documented operation (search, fetch, research, tasks, extract beta, Rewind, Responses, credits).
 
 ## Linkup: the live research backend
 
@@ -153,11 +153,21 @@ retry rules, and cost accounting:
 | Operation | Method / path | Used for |
 | --- | --- | --- |
 | `search` | `POST /search` | depth `flash/fast/standard/deep` × output `searchResults/sourcedAnswer/structured` |
-| `fetch` | `POST /fetch` | open a source and ground a citation |
+| `fetch` | `POST /fetch` | open a source and ground a citation; JS rendering, raw HTML/content, images and schema extraction |
 | `research` | `POST /research`, `GET /research/{id}`, `GET /research` | S/M/L/XL long-form research |
-| `tasks` | `POST /tasks`, `GET /tasks/{id}`, `GET /tasks` | batch vs concurrent comparison |
-| `extract` | `POST /extract`, `GET /extract/{id}`, `GET /extract` | closed beta (expect 403 unless enabled) |
+| `tasks` | `POST /tasks`, `GET /tasks/{id}`, `GET /tasks` | batch vs concurrent comparison; search/fetch/research/extract task types |
+| `extract` | `POST /extract`, `GET /extract/{id}`, `GET /extract` | closed beta (expect 403 unless enabled); completed result URLs can be read as NDJSON |
+| `rewind` | `POST /rewind/search`, `POST /rewind/fetch` | beta historical search and page revisions with `asOf` |
+| `responses` | `POST /responses` | Linkup's OpenAI Responses-compatible proxy |
 | `credits` | `GET /credits/balance` | balance before/after a call |
+
+The React UI keeps the key in page memory and sends it per request when entered. If it is left
+empty, the server falls back to `LINKUP_API_KEY`; the release also loads an installer-managed
+`.env` located next to the binary, even when the binary is launched from another directory.
+The Research lab API explorer exposes the raw JSON for every operation, including advanced Search
+and Fetch fields not needed by the combined legal workflow. List endpoints accept JSON query
+parameters for pagination, filters and sorting; Extract's completed `resultUrl` can be downloaded
+as newline-delimited JSON through the client.
 
 ### Guardrails and cost control
 
@@ -183,7 +193,7 @@ retry rules, and cost accounting:
 | **Embeddings / search** | `multilingual-e5-base` (XLM-Roberta, 768 d) via Candle, E5 `query: `/`passage: ` prefixes | `embeddings` | real dense vectors on CPU, 100+ languages, hybrid RRF with BM25 |
 | **Vault / erasure** | AES-256-GCM + scrypt, tombstones, stable token numbers | always | encrypted token↔original map, saved before any output; erasure never reuses a token |
 | **Citation** | regex extract + official-domain verification via Linkup | always | verified / unverifiable / not_found against qualifying sources |
-| **Web research** | Linkup client (`/search`, `/fetch`, `/research`, `/tasks`, `/extract`, `/credits`) | always | egress guard, budget guard, official-domain filter, typed validation |
+| **Web research** | Linkup client (`/search`, `/fetch`, `/research`, `/tasks`, `/extract`, `/rewind`, `/responses`, `/credits`) | always | egress guard, budget guard, official-domain filter, typed validation |
 | **Optional synthesis** | NVIDIA Nemotron (Anthropic/OpenAI formats also parsed) | env `NVIDIA_API_KEY` | quote verification, egress block; sanitized passages only |
 | **HTTP demo** | axum, 6 tabs, per-run token, strict CSP | always | local-only browser UI; no cross-site or cross-origin egress |
 | **UI** | Astryx React 19 design system (`@astryxdesign/core`, StyleX), built with Vite | npm build | accessible, themeable components for every tab |

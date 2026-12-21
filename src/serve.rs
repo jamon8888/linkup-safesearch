@@ -413,14 +413,14 @@ async fn react_asset(Path(path): Path<String>) -> Response {
 
 async fn index(State(app): State<Shared>) -> Html<String> {
     // If the Astryx React build is present, serve it with the per-run token injected.
-    if let Some(dist) = react_dist() {
-        if let Ok(html) = std::fs::read_to_string(dist.join("index.html")) {
-            let injected = format!(
-                "<script>window.__TOKEN__={};</script>",
-                serde_json::to_string(&app.token).unwrap_or_else(|_| "\"\"".into())
-            );
-            return Html(html.replace("<head>", &format!("<head>{injected}")));
-        }
+    if let Some(dist) = react_dist()
+        && let Ok(html) = std::fs::read_to_string(dist.join("index.html"))
+    {
+        let injected = format!(
+            "<script>window.__TOKEN__={};</script>",
+            serde_json::to_string(&app.token).unwrap_or_else(|_| "\"\"".into())
+        );
+        return Html(html.replace("<head>", &format!("<head>{injected}")));
     }
     // Fallback: the built-in vanilla UI (no npm build required).
     Html(
@@ -827,6 +827,10 @@ struct CallBody {
     id: Option<String>,
     #[serde(default)]
     body: Option<Value>,
+    /// Query-string parameters for list/filter endpoints. Arrays become
+    /// repeated parameters, e.g. {"status":["pending","processing"]}.
+    #[serde(default)]
+    query: Option<Value>,
     #[serde(default)]
     linkup_api_key: Option<String>,
 }
@@ -834,19 +838,52 @@ struct CallBody {
 /// API explorer: any documented Linkup operation, nothing else. The body goes through the egress guard.
 async fn linkup_call(State(app): State<Shared>, Json(req): Json<CallBody>) -> ApiResult {
     let pass = app.unlocked()?;
-    let op = Op::parse(&req.op).ok_or_else(|| bad("op: search | fetch | research | research_get | research_list | tasks | task_get | tasks_list | extract | extract_get | extract_list | credits"))?;
+    let op = Op::parse(&req.op).ok_or_else(|| bad("op: search | fetch | research | research_get | research_list | tasks | task_get | tasks_list | extract | extract_get | extract_list | rewind_search | rewind_fetch | responses | credits"))?;
     let vault = Vault::open_existing(&app.vault_path, &pass)?;
     if let Some(b) = &req.body {
         linkup::guard_json(b, Some(&vault)).map_err(|e| bad(format!("{e:#}")))?;
     }
+    if let Some(query) = &req.query {
+        linkup::guard_json(query, Some(&vault)).map_err(|e| bad(format!("{e:#}")))?;
+    }
+    let query = if let Some(value) = req.query {
+        let object = value
+            .as_object()
+            .ok_or_else(|| bad("query: a JSON object is required"))?;
+        let mut pairs = Vec::new();
+        for (key, value) in object {
+            match value {
+                Value::Array(values) => {
+                    for value in values {
+                        pairs.push((key.clone(), query_scalar(value)?));
+                    }
+                }
+                value => pairs.push((key.clone(), query_scalar(value)?)),
+            }
+        }
+        pairs
+    } else {
+        Vec::new()
+    };
     let client = app.linkup_client(req.linkup_api_key.as_deref(), None)?;
     let call = client
-        .call(op, req.id.as_deref(), req.body.as_ref())
+        .call_with_query(op, req.id.as_deref(), req.body.as_ref(), &query)
         .await
         .map_err(linkup_error)?;
     Ok(Json(
         json!({ "status": call.status, "latency_ms": call.latency_ms, "attempts": call.attempts, "est_cost_usd": call.est_cost_usd, "body": call.body, "mock": app.mock_linkup }),
     ))
+}
+
+fn query_scalar(value: &Value) -> Result<String, ApiError> {
+    match value {
+        Value::String(value) => Ok(value.clone()),
+        Value::Number(value) => Ok(value.to_string()),
+        Value::Bool(value) => Ok(value.to_string()),
+        _ => Err(bad(
+            "query values must be strings, numbers, booleans, or arrays of them",
+        )),
+    }
 }
 
 #[derive(Deserialize)]
