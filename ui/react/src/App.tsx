@@ -185,13 +185,15 @@ function AppInner() {
         </HStack>
 
         {!status?.unlocked && (
-          <Banner status="warning" title="Vault locked">
-            <HStack gap={2} hAlign="center">
-              <Text>Unlock the encrypted vault to load a dossier. The passphrase stays in server memory only.</Text>
-              <TextInput value={passphrase} onChange={(e: any) => setPassphrase(e.target.value)} placeholder="Passphrase (12+ characters)" type="password" label="Passphrase" />
-              <Button label="Unlock" variant="primary" onClick={unlock} isDisabled={!passphrase} />
-            </HStack>
-          </Banner>
+          <VStack gap={4}>
+            <Banner status="warning" title="Vault locked" description="Unlock the encrypted vault to load a dossier. The passphrase stays in server memory only." />
+            <Card>
+              <HStack gap={2} hAlign="center">
+                <TextInput value={passphrase} onChange={(v: string) => setPassphrase(v)} placeholder="Passphrase (12+ characters)" type="password" label="Passphrase" />
+                <Button label="Unlock" variant="primary" onClick={unlock} isDisabled={!passphrase} />
+              </HStack>
+            </Card>
+          </VStack>
         )}
 
         <TabList value={tab} onChange={(v) => setTab(v as TabKey)}>
@@ -204,7 +206,7 @@ function AppInner() {
           <VStack gap={6}>
             <Section title="Combined research" aside={<Badge label="on-device + Linkup" variant="purple" />}>
               <VStack gap={4}>
-                <TextArea value={query} onChange={(e: any) => setQuery(e.target.value)} label="Question" rows={3} />
+                <TextArea value={query} onChange={(v: string) => setQuery(v)} label="Question" rows={3} />
                 <HStack gap={2}>
                   <Button label={busy ? 'Working…' : 'Ask local + Linkup'} variant="primary" onClick={ask} isDisabled={busy || !ix} />
                   <Button label="Load sample dossier + index" variant="secondary" onClick={loadSample} isDisabled={busy || !status?.unlocked} />
@@ -252,7 +254,7 @@ function AppInner() {
             <Section title="Pseudonymize files">
               <VStack gap={4}>
                 <FileInput label="Dossier files" value={files} isMultiple onChange={(list: File | File[] | null) => setFiles(Array.isArray(list) ? list : list ? [list] : [])} />
-                <TextInput value={terms} onChange={(e: any) => setTerms(e.target.value)} label="Known parties (one per line)" />
+                <TextInput value={terms} onChange={(v: string) => setTerms(v)} label="Known parties (one per line)" />
                 <HStack gap={2}>
                   <Button label="Pseudonymize" variant="primary" onClick={uploadFiles} isDisabled={busy || !files.length || !status?.unlocked} />
                   <Button label="Try the sample dossier" variant="secondary" onClick={loadSample} isDisabled={busy || !status?.unlocked} />
@@ -279,7 +281,7 @@ function AppInner() {
           <Section title="Corpus search" aside={ix ? <Badge label="indexed" variant="success" /> : <Badge label="not indexed" variant="warning" />}>
             {ix ? (
               <VStack gap={2}>
-                <TextInput value={query} onChange={(e: any) => setQuery(e.target.value)} label="Query" />
+                <TextInput value={query} onChange={(v: string) => setQuery(v)} label="Query" />
                 <Button label="Search" variant="primary" onClick={async () => withBusy(async () => setResult(await api('/search', {json: {query, k: 6, mode: 'hybrid'}})))} isDisabled={busy} />
                 {result?.results && (
                   <Table
@@ -300,7 +302,7 @@ function AppInner() {
         {tab === 'vault' && (
           <Section title="Find / forget a person">
             <VStack gap={4}>
-              <TextInput value={terms} onChange={(e: any) => setTerms(e.target.value)} label="Identifiers (one per line)" />
+              <TextInput value={terms} onChange={(v: string) => setTerms(v)} label="Identifiers (one per line)" />
               <HStack gap={2}>
                 <Button label="Find" variant="secondary" onClick={async () => withBusy(async () => setResult(await api('/vault/find', {json: {queries: terms.split('\n')}})))} isDisabled={busy} />
                 <Button label="Erase matches…" variant="destructive" onClick={() => setConfirmErase(true)} isDisabled={busy} />
@@ -325,7 +327,7 @@ function AppInner() {
         {tab === 'citations' && (
           <Section title="Citation check">
             <VStack gap={2}>
-              <TextInput value={query} onChange={(e: any) => setQuery(e.target.value)} label="Legal citation" />
+              <TextInput value={query} onChange={(v: string) => setQuery(v)} label="Legal citation" />
               <Button label="Verify" variant="primary" onClick={async () => withBusy(async () => setResult(await api('/cite', {json: {text: query}})))} isDisabled={busy} />
               {result && <CodeBlock code={JSON.stringify(result, null, 2)} language="json" />}
             </VStack>
