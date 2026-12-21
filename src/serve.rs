@@ -1095,14 +1095,24 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
             move |done, total| {
                 p.total.store(total, Ordering::SeqCst);
                 p.done.store(done, Ordering::SeqCst);
-                eprintln!("[TRACE] index build progress: {}/{} chunks ({:?})", done, total, started.elapsed());
+                eprintln!(
+                    "[TRACE] index build progress: {}/{} chunks ({:?})",
+                    done,
+                    total,
+                    started.elapsed()
+                );
             },
         )
         .await;
         match built {
             Ok(index) => {
                 let ms = started.elapsed().as_millis();
-                eprintln!("[TRACE] index build: DONE, {} chunks, dense={}, in {:?}", index.chunks.len(), index.has_dense(), started.elapsed());
+                eprintln!(
+                    "[TRACE] index build: DONE, {} chunks, dense={}, in {:?}",
+                    index.chunks.len(),
+                    index.has_dense(),
+                    started.elapsed()
+                );
                 let info = json!({
                     "chunks": index.chunks.len(), "dense": index.has_dense(), "dense_error": index.dense_error,
                     "embedder": index.embedder_info(), "ms": ms,
@@ -1116,7 +1126,10 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
                 *job.status.lock().expect("job status") = "done".into();
             }
             Err(e) => {
-                eprintln!("[TRACE] index build: FAILED in {:?}: {e:#}", started.elapsed());
+                eprintln!(
+                    "[TRACE] index build: FAILED in {:?}: {e:#}",
+                    started.elapsed()
+                );
                 *job.error.lock().expect("job error") = Some(format!("{e:#}"));
                 *job.status.lock().expect("job status") = "failed".into();
             }

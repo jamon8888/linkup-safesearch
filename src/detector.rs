@@ -579,7 +579,10 @@ impl Detector {
             }
             let key = h.finish();
             if let Some(hit) = g.cache.lock().expect("detect cache").get(&key) {
-                eprintln!("[TRACE] GLiNER2 cache HIT ({} chars), skipping inference", content.chars().count());
+                eprintln!(
+                    "[TRACE] GLiNER2 cache HIT ({} chars), skipping inference",
+                    content.chars().count()
+                );
                 return Ok(hit.clone());
             }
             Some(key)
@@ -654,7 +657,10 @@ impl Detector {
                 cache.clear();
             }
             cache.insert(key, detection.clone());
-            eprintln!("[TRACE] GLiNER2 cache MISS: stored detection ({} entries)", cache.len());
+            eprintln!(
+                "[TRACE] GLiNER2 cache MISS: stored detection ({} entries)",
+                cache.len()
+            );
         }
         Ok(detection)
     }
