@@ -1,6 +1,7 @@
 //! linkup-safesearch: a local-first PII shield for legal dossiers built on xberg.
 
 pub mod cite;
+pub mod corpus_store;
 pub mod detector;
 pub mod eval;
 pub mod experiment;

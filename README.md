@@ -286,6 +286,18 @@ the display only.
 - **Retrieval check**: nine labelled queries (FR, EN, ES, cross-language, one with a real name) against the sample corpus
   (`examples/rag-gold.json`): hit@1 / hit@3 / MRR for hybrid, keyword and semantic.
 
+### Persistent corpus storage
+
+The local server keeps the sanitized corpus in a SQLite database next to the vault (`vault.sqlite` for the default
+`vault.xpii`). `CorpusStore` opens it at startup and reloads documents after a restart. SQLite FTS5 stores only
+pseudonymized text; file names are replaced by opaque `[DOC_…]` source tokens, and repeated ingestion of the same
+sanitized document is idempotent. The encrypted vault remains the only place where originals are stored.
+
+The database also has a compatible table for little-endian `f32` chunk vectors keyed by model and dimension.
+This tranche does not provide ANN or `sqlite-vec` search: the existing Search tab still uses its current in-memory
+BM25/embedding index after **Build index**. A later adapter can load the durable vectors and switch lexical retrieval
+to the FTS5 seam without changing the UI contract.
+
 ## Design decisions (each one fixes something that bites in practice)
 
 | Decision | Why |

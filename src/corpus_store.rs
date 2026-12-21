@@ -1,0 +1,456 @@
+//! Durable storage for the sanitized search corpus.
+//!
+//! This module is deliberately the only place where the corpus database is
+//! opened. Its interface accepts [`CorpusDoc`] values whose text is already
+//! pseudonymized. The encrypted vault remains the only storage for originals.
+//!
+//! SQLite FTS5 is used for the durable lexical index. Vector records are
+//! stored as little-endian `f32` blobs with model and dimension metadata so a
+//! later search adapter can load them. This tranche does not implement ANN or
+//! claim that the vector table is an ANN index.
+
+use crate::rag::CorpusDoc;
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, params};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SCHEMA: &str = r#"
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = FULL;
+
+CREATE TABLE IF NOT EXISTS corpus_documents (
+    id TEXT PRIMARY KEY NOT NULL,
+    source_token TEXT NOT NULL,
+    sanitized_text TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK (source_token GLOB '[[]DOC_[0-9A-Fa-f]*[]]')
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS corpus_documents_fts USING fts5(
+    doc_id UNINDEXED,
+    source_token UNINDEXED,
+    sanitized_text,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS corpus_chunk_vectors (
+    chunk_id TEXT NOT NULL,
+    doc_id TEXT NOT NULL REFERENCES corpus_documents(id) ON DELETE CASCADE,
+    model_id TEXT NOT NULL,
+    dimensions INTEGER NOT NULL CHECK (dimensions > 0),
+    vector_f32 BLOB NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (chunk_id, model_id)
+);
+
+CREATE INDEX IF NOT EXISTS corpus_chunk_vectors_doc_idx
+    ON corpus_chunk_vectors (doc_id);
+"#;
+
+/// The seam used by the server and by future storage adapters.
+pub trait CorpusStore: Send + Sync {
+    fn load_documents(&self) -> Result<Vec<CorpusDoc>>;
+    fn upsert_document(&self, document: &CorpusDoc) -> Result<()>;
+    fn clear(&self) -> Result<()>;
+    fn lexical_search(&self, query: &str, limit: usize) -> Result<Vec<LexicalHit>>;
+    fn put_vectors(&self, vectors: &[VectorRecord]) -> Result<()>;
+    fn load_vectors(&self, model_id: &str) -> Result<Vec<VectorRecord>>;
+}
+
+/// A safe, durable lexical result. The snippet is sanitized by construction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LexicalHit {
+    pub doc_id: String,
+    pub source_token: String,
+    pub snippet: String,
+    pub score: f64,
+}
+
+/// Vector storage format reserved for the durable search adapter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorRecord {
+    pub chunk_id: String,
+    pub doc_id: String,
+    pub model_id: String,
+    pub dimensions: usize,
+    pub values: Vec<f32>,
+}
+
+/// SQLite-backed corpus adapter. The database contains sanitized text only.
+pub struct SqliteCorpusStore {
+    path: PathBuf,
+    connection: Mutex<Connection>,
+}
+
+impl SqliteCorpusStore {
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
+        let path = path.into();
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating corpus directory {}", parent.display()))?;
+        }
+        let connection = Connection::open(&path)
+            .with_context(|| format!("opening corpus database {}", path.display()))?;
+        connection
+            .execute_batch(SCHEMA)
+            .with_context(|| format!("initializing corpus database {}", path.display()))?;
+        restrict_database_permissions(&path)?;
+        Ok(Self {
+            path,
+            connection: Mutex::new(connection),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl CorpusStore for SqliteCorpusStore {
+    fn load_documents(&self) -> Result<Vec<CorpusDoc>> {
+        let connection = self.connection.lock().expect("corpus database lock");
+        let mut statement = connection.prepare(
+            "SELECT id, source_token, sanitized_text FROM corpus_documents ORDER BY created_at, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(CorpusDoc {
+                id: row.get(0)?,
+                source: row.get(1)?,
+                text: row.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("loading sanitized corpus documents")
+    }
+
+    fn upsert_document(&self, document: &CorpusDoc) -> Result<()> {
+        validate_document(document)?;
+        let content_hash = content_hash(&document.text);
+        let now = unix_timestamp();
+        let connection = self.connection.lock().expect("corpus database lock");
+        let tx = connection.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO corpus_documents
+                (id, source_token, sanitized_text, content_hash, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                source_token = excluded.source_token,
+                sanitized_text = excluded.sanitized_text,
+                content_hash = excluded.content_hash,
+                updated_at = excluded.updated_at",
+            params![
+                document.id,
+                document.source,
+                document.text,
+                content_hash,
+                now
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM corpus_documents_fts WHERE doc_id = ?1",
+            params![document.id],
+        )?;
+        tx.execute(
+            "INSERT INTO corpus_documents_fts (doc_id, source_token, sanitized_text)
+             VALUES (?1, ?2, ?3)",
+            params![document.id, document.source, document.text],
+        )?;
+        tx.commit()?;
+        restrict_database_permissions(&self.path)?;
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<()> {
+        let connection = self.connection.lock().expect("corpus database lock");
+        let tx = connection.unchecked_transaction()?;
+        tx.execute("DELETE FROM corpus_chunk_vectors", [])?;
+        tx.execute("DELETE FROM corpus_documents_fts", [])?;
+        tx.execute("DELETE FROM corpus_documents", [])?;
+        tx.commit()?;
+        restrict_database_permissions(&self.path)?;
+        Ok(())
+    }
+
+    fn lexical_search(&self, query: &str, limit: usize) -> Result<Vec<LexicalHit>> {
+        let query = fts_query(query);
+        if query.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let connection = self.connection.lock().expect("corpus database lock");
+        let mut statement = connection.prepare(
+            "SELECT doc_id, source_token,
+                    snippet(corpus_documents_fts, 2, '', '', ' … ', 24),
+                    bm25(corpus_documents_fts)
+             FROM corpus_documents_fts
+             WHERE corpus_documents_fts MATCH ?1
+             ORDER BY bm25(corpus_documents_fts), doc_id
+             LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![query, limit as i64], |row| {
+            Ok(LexicalHit {
+                doc_id: row.get(0)?,
+                source_token: row.get(1)?,
+                snippet: row.get(2)?,
+                score: row.get(3)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .context("searching sanitized corpus with FTS5")
+    }
+
+    fn put_vectors(&self, vectors: &[VectorRecord]) -> Result<()> {
+        let connection = self.connection.lock().expect("corpus database lock");
+        let tx = connection.unchecked_transaction()?;
+        for vector in vectors {
+            validate_vector(vector)?;
+            let bytes = vector
+                .values
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect::<Vec<_>>();
+            tx.execute(
+                "INSERT INTO corpus_chunk_vectors
+                    (chunk_id, doc_id, model_id, dimensions, vector_f32, content_hash, created_at)
+                 SELECT ?1, ?2, ?3, ?4, ?5, content_hash, ?6
+                 FROM corpus_documents WHERE id = ?2
+                 ON CONFLICT(chunk_id, model_id) DO UPDATE SET
+                    doc_id = excluded.doc_id,
+                    dimensions = excluded.dimensions,
+                    vector_f32 = excluded.vector_f32,
+                    content_hash = excluded.content_hash,
+                    created_at = excluded.created_at",
+                params![
+                    vector.chunk_id,
+                    vector.doc_id,
+                    vector.model_id,
+                    vector.dimensions as i64,
+                    bytes,
+                    unix_timestamp()
+                ],
+            )?;
+        }
+        tx.commit()?;
+        restrict_database_permissions(&self.path)?;
+        Ok(())
+    }
+
+    fn load_vectors(&self, model_id: &str) -> Result<Vec<VectorRecord>> {
+        let connection = self.connection.lock().expect("corpus database lock");
+        let mut statement = connection.prepare(
+            "SELECT chunk_id, doc_id, model_id, dimensions, vector_f32
+             FROM corpus_chunk_vectors WHERE model_id = ?1 ORDER BY chunk_id",
+        )?;
+        let rows = statement.query_map(params![model_id], |row| {
+            let dimensions: i64 = row.get(3)?;
+            let bytes: Vec<u8> = row.get(4)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                dimensions,
+                bytes,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (chunk_id, doc_id, model_id, dimensions, bytes) = row?;
+            let (chunks, remainder) = bytes.as_chunks::<4>();
+            if !remainder.is_empty() {
+                bail!("invalid vector byte length for chunk {chunk_id}");
+            }
+            let values = chunks
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes))
+                .collect::<Vec<_>>();
+            if dimensions <= 0 || values.len() != dimensions as usize {
+                bail!("invalid vector dimensions for chunk {chunk_id}");
+            }
+            out.push(VectorRecord {
+                chunk_id,
+                doc_id,
+                model_id,
+                dimensions: dimensions as usize,
+                values,
+            });
+        }
+        Ok(out)
+    }
+}
+
+fn validate_document(document: &CorpusDoc) -> Result<()> {
+    if document.id.trim().is_empty() || document.text.trim().is_empty() {
+        bail!("a corpus document needs a non-empty id and sanitized text");
+    }
+    if !is_source_token(&document.source) {
+        bail!("corpus source must be an opaque [DOC_*] token, never a file name");
+    }
+    Ok(())
+}
+
+fn validate_vector(vector: &VectorRecord) -> Result<()> {
+    if vector.chunk_id.trim().is_empty()
+        || vector.doc_id.trim().is_empty()
+        || vector.model_id.trim().is_empty()
+        || vector.dimensions == 0
+        || vector.values.len() != vector.dimensions
+    {
+        bail!("invalid durable vector record");
+    }
+    Ok(())
+}
+
+fn is_source_token(source: &str) -> bool {
+    let Some(inner) = source
+        .strip_prefix("[DOC_")
+        .and_then(|s| s.strip_suffix(']'))
+    else {
+        return false;
+    };
+    !inner.is_empty() && inner.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn fts_query(query: &str) -> String {
+    query
+        .split_whitespace()
+        .filter(|term| !term.is_empty())
+        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+fn content_hash(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Stable identity for a sanitized document. It never uses the original file name.
+pub fn sanitized_document_id(text: &str) -> String {
+    format!("D{}", &content_hash(text)[..24])
+}
+
+/// Stable source label used in memory, citations and the SQLite corpus.
+pub fn sanitized_source_token(document_id: &str) -> String {
+    let suffix = document_id.strip_prefix('D').unwrap_or(document_id);
+    format!("[DOC_{}]", &suffix[..suffix.len().min(24)])
+}
+
+fn unix_timestamp() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn restrict_database_permissions(path: &Path) -> Result<()> {
+    restrict_file_permissions(path)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar = PathBuf::from(sidecar);
+        if sidecar.exists() {
+            restrict_file_permissions(&sidecar)?;
+        }
+    }
+    Ok(())
+}
+
+fn restrict_file_permissions(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_mode(0o600);
+        std::fs::set_permissions(path, permissions)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn document(text: &str) -> CorpusDoc {
+        let id = sanitized_document_id(text);
+        CorpusDoc {
+            source: sanitized_source_token(&id),
+            id,
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn persists_reload_is_idempotent_and_does_not_store_file_names_or_pii() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("corpus.sqlite");
+        let sanitized = "[PERSON_1] a signé [EMAIL_1] pour le contrat de rupture.";
+        let store = SqliteCorpusStore::open(&path).unwrap();
+        let doc = document(sanitized);
+        store.upsert_document(&doc).unwrap();
+        store.upsert_document(&doc).unwrap();
+        let loaded = store.load_documents().unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].id, doc.id);
+        assert_eq!(loaded[0].source, doc.source);
+        assert_eq!(loaded[0].text, doc.text);
+        let hits = store.lexical_search("contrat rupture", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].source_token, doc.source);
+        assert!(!hits[0].snippet.contains("Jean Dupont"));
+        drop(store);
+
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("Jean Dupont"));
+        assert!(!String::from_utf8_lossy(&bytes).contains("jean.dupont@example.test"));
+
+        let reopened = SqliteCorpusStore::open(&path).unwrap();
+        let reloaded = reopened.load_documents().unwrap();
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].id, doc.id);
+        assert_eq!(reloaded[0].source, doc.source);
+        assert_eq!(reloaded[0].text, doc.text);
+    }
+
+    #[test]
+    fn rejects_a_real_file_name_at_the_storage_seam() {
+        let dir = tempdir().unwrap();
+        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let error = store
+            .upsert_document(&CorpusDoc {
+                id: "D1".into(),
+                source: "Contrat_Dupont.txt".into(),
+                text: "[PERSON_1] contrat".into(),
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("opaque"));
+    }
+
+    #[test]
+    fn stores_and_reloads_vectors_without_claiming_ann() {
+        let dir = tempdir().unwrap();
+        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let doc = document("[PERSON_1] contrat");
+        store.upsert_document(&doc).unwrap();
+        let vector = VectorRecord {
+            chunk_id: "chunk-1".into(),
+            doc_id: doc.id.clone(),
+            model_id: "test-model".into(),
+            dimensions: 3,
+            values: vec![0.25, -1.0, 2.5],
+        };
+        store.put_vectors(std::slice::from_ref(&vector)).unwrap();
+        assert_eq!(store.load_vectors("test-model").unwrap(), vec![vector]);
+    }
+}

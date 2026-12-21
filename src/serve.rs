@@ -9,6 +9,9 @@
 //!
 //! The passphrase lives in server memory for the session and is never written anywhere.
 
+use crate::corpus_store::{
+    CorpusStore, SqliteCorpusStore, sanitized_document_id, sanitized_source_token,
+};
 use crate::detector::Detector;
 use crate::eval::{self, Gold};
 use crate::experiment::{self, Progress, Spec};
@@ -121,6 +124,7 @@ struct App {
     jobs: Mutex<Vec<(String, Arc<JobState>)>>,
     embedder: Arc<Embedder>,
     llm: Option<LlmConfig>,
+    corpus_store: Arc<dyn CorpusStore>,
     corpus: Mutex<Corpus>,
     index: tokio::sync::RwLock<Option<Built>>,
 }
@@ -129,7 +133,6 @@ struct App {
 #[derive(Default)]
 struct Corpus {
     docs: Vec<CorpusDoc>,
-    next_id: usize,
     version: u64,
 }
 
@@ -195,6 +198,10 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         }
         None => None,
     };
+    let corpus_store = Arc::new(SqliteCorpusStore::open(
+        opts.vault_path.with_extension("sqlite"),
+    )?);
+    let persisted_docs = corpus_store.load_documents()?;
     let state: Shared = Arc::new(App {
         token,
         hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
@@ -217,7 +224,11 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
             .embedder
             .unwrap_or_else(|| Arc::new(Embedder::hashing())),
         llm: opts.llm,
-        corpus: Mutex::new(Corpus::default()),
+        corpus_store,
+        corpus: Mutex::new(Corpus {
+            docs: persisted_docs,
+            version: 0,
+        }),
         index: tokio::sync::RwLock::new(None),
     });
 
@@ -611,7 +622,7 @@ async fn run_ingest(
             .iter()
             .map(|d| (strip(&d.source), d.sanitized.clone()))
             .collect(),
-    );
+    )?;
     let documents: Vec<Value> = manifest
         .documents
         .iter()
@@ -1124,22 +1135,35 @@ async fn ablation(State(app): State<Shared>) -> ApiResult {
 
 // ---------------------------------------------------------------- search / RAG
 
-/// Add (or replace, by source name) sanitized documents. Empty documents are skipped.
-fn add_to_corpus(app: &App, docs: Vec<(String, String)>) {
+/// Add sanitized documents to durable storage and the in-memory search view.
+///
+/// The incoming file name is intentionally ignored for corpus identity and
+/// storage. A stable identity derived from sanitized text makes retries
+/// idempotent without persisting an identifying path or file name.
+fn add_to_corpus(app: &App, docs: Vec<(String, String)>) -> Result<()> {
     let mut corpus = app.corpus.lock().expect("corpus");
-    for (source, text) in docs {
+    for (_source, text) in docs {
         if text.trim().is_empty() {
             continue;
         }
-        if let Some(existing) = corpus.docs.iter_mut().find(|d| d.source == source) {
-            existing.text = text;
+        let id = sanitized_document_id(&text);
+        let document = CorpusDoc {
+            source: sanitized_source_token(&id),
+            id,
+            text,
+        };
+        app.corpus_store.upsert_document(&document)?;
+        if let Some(existing) = corpus.docs.iter_mut().find(|d| d.id == document.id) {
+            if existing.text != document.text || existing.source != document.source {
+                *existing = document;
+                corpus.version += 1;
+            }
         } else {
-            corpus.next_id += 1;
-            let id = format!("D{}", corpus.next_id);
-            corpus.docs.push(CorpusDoc { id, source, text });
+            corpus.docs.push(document);
+            corpus.version += 1;
         }
-        corpus.version += 1;
     }
+    Ok(())
 }
 
 async fn corpus_view(app: &App) -> Value {
@@ -1166,6 +1190,7 @@ async fn corpus_view(app: &App) -> Value {
 
 async fn corpus_clear(State(app): State<Shared>) -> ApiResult {
     app.unlocked()?;
+    app.corpus_store.clear()?;
     {
         let mut c = app.corpus.lock().expect("corpus");
         c.docs.clear();
