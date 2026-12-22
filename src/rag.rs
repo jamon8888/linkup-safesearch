@@ -387,6 +387,9 @@ pub fn default_embed_model_dir() -> std::path::PathBuf {
 pub struct CandleEngine {
     dir: std::path::PathBuf,
     state: Mutex<Option<CandleModel>>,
+    /// Fingerprint of the artifact set, computed once: `info()` runs on every
+    /// status and search request and must not re-read the model files.
+    fingerprint: std::sync::OnceLock<String>,
 }
 
 #[cfg(feature = "embeddings")]
@@ -404,6 +407,7 @@ impl CandleEngine {
         Self {
             dir,
             state: Mutex::new(None),
+            fingerprint: std::sync::OnceLock::new(),
         }
     }
 
@@ -605,44 +609,12 @@ impl Embedder {
             }
             #[cfg(feature = "embeddings")]
             Embedder::Candle { engine } => {
-                let mut h = Sha256::new();
-                h.update(b"candle\0");
-                let dir = engine
-                    .dir
-                    .canonicalize()
-                    .unwrap_or_else(|_| engine.dir.clone());
-                h.update(dir.to_string_lossy().as_bytes());
-                h.update(b"\0");
-                // Small text artifacts are hashed by content; the ~1.1 GB weights file
-                // is identified by canonical path, byte length and modification time.
-                for name in ["config.json", "tokenizer.json", "model.safetensors"] {
-                    let path = engine.dir.join(name);
-                    match std::fs::metadata(&path) {
-                        Ok(meta) => {
-                            h.update(name.as_bytes());
-                            h.update(b":len=");
-                            h.update(meta.len().to_string().as_bytes());
-                            if let Ok(modified) = meta.modified() {
-                                h.update(b":mtime=");
-                                h.update(
-                                    format!(
-                                        "{:?}",
-                                        modified
-                                            .duration_since(std::time::UNIX_EPOCH)
-                                            .unwrap_or_default()
-                                    )
-                                    .as_bytes(),
-                                );
-                            }
-                            if name != "model.safetensors" {
-                                std::fs::read(&path).map(|bytes| h.update(&bytes)).ok();
-                            }
-                        }
-                        Err(_) => h.update(b"missing"),
-                    }
-                    h.update(b"\0");
+                if let Some(cached) = engine.fingerprint.get() {
+                    return cached.clone();
                 }
-                format!("candle:{:x}", h.finalize())
+                let fingerprint = candle_fingerprint(&engine.dir);
+                let _ = engine.fingerprint.set(fingerprint.clone());
+                fingerprint
             }
         }
     }
@@ -711,6 +683,49 @@ impl Embedder {
             }
         }
     }
+}
+
+/// Fingerprint of a local embedding artifact directory.
+///
+/// Small text artifacts are hashed by content; the ~1.1 GB weights file is
+/// identified by canonical path, byte length and modification time so this stays
+/// cheap enough to run on every status request.
+#[cfg(feature = "embeddings")]
+fn candle_fingerprint(dir: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"candle\0");
+    let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    h.update(canonical.to_string_lossy().as_bytes());
+    h.update(b"\0");
+    for name in ["config.json", "tokenizer.json", "model.safetensors"] {
+        let path = dir.join(name);
+        match std::fs::metadata(&path) {
+            Ok(meta) => {
+                h.update(name.as_bytes());
+                h.update(b":len=");
+                h.update(meta.len().to_string().as_bytes());
+                if let Ok(modified) = meta.modified() {
+                    h.update(b":mtime=");
+                    h.update(
+                        format!(
+                            "{:?}",
+                            modified
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                        )
+                        .as_bytes(),
+                    );
+                }
+                if name != "model.safetensors" {
+                    std::fs::read(&path).map(|bytes| h.update(&bytes)).ok();
+                }
+            }
+            Err(_) => h.update(b"missing"),
+        }
+        h.update(b"\0");
+    }
+    format!("candle:{:x}", h.finalize())
 }
 
 fn l2(mut v: Vec<f32>) -> Vec<f32> {
