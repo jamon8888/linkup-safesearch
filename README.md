@@ -294,9 +294,10 @@ pseudonymized text; file names are replaced by opaque `[DOC_…]` source tokens,
 sanitized document is idempotent. The encrypted vault remains the only place where originals are stored.
 
 The database also has a compatible table for little-endian `f32` chunk vectors keyed by model and dimension.
-This tranche does not provide ANN or `sqlite-vec` search: the existing Search tab still uses its current in-memory
-BM25/embedding index after **Build index**. A later adapter can load the durable vectors and switch lexical retrieval
-to the FTS5 seam without changing the UI contract.
+The Search tab now falls back to this durable FTS5 index when no in-memory index has been built, so lexical/hybrid
+queries keep working after a restart. **Build index** remains necessary for semantic ranking, extractive citations
+and optional LLM synthesis. This tranche still does not claim ANN or `sqlite-vec` search; dense vectors are persisted
+after a successful local build so a later adapter can load them without changing the storage contract.
 
 ## Design decisions (each one fixes something that bites in practice)
 

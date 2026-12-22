@@ -485,7 +485,7 @@ pub enum Detector {
     /// A fixed list of detections: tests, and "bring your own detector" pipelines.
     Fixed(Vec<Candidate>),
     #[cfg(feature = "gliner2")]
-    Gliner2(Gliner2),
+    Gliner2(Box<Gliner2>),
 }
 
 #[cfg(feature = "gliner2")]
@@ -524,10 +524,10 @@ impl Detector {
         }
         let backend = xberg::text::ner::candle::CandleBackend::from_local(model_dir, lora_dir)
             .map_err(|e| anyhow::anyhow!("loading GLiNER2 model: {e}"))?;
-        Ok(Detector::Gliner2(Gliner2 {
+        Ok(Detector::Gliner2(Box::new(Gliner2 {
             backend,
             cache: std::sync::Mutex::new(std::collections::HashMap::new()),
-        }))
+        })))
     }
 
     #[cfg(not(feature = "gliner2"))]

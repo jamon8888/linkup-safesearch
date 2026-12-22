@@ -215,7 +215,7 @@ impl CorpusStore for SqliteCorpusStore {
                 .iter()
                 .flat_map(|value| value.to_le_bytes())
                 .collect::<Vec<_>>();
-            tx.execute(
+            let inserted = tx.execute(
                 "INSERT INTO corpus_chunk_vectors
                     (chunk_id, doc_id, model_id, dimensions, vector_f32, content_hash, created_at)
                  SELECT ?1, ?2, ?3, ?4, ?5, content_hash, ?6
@@ -235,6 +235,9 @@ impl CorpusStore for SqliteCorpusStore {
                     unix_timestamp()
                 ],
             )?;
+            if inserted != 1 {
+                bail!("durable vector references unknown document");
+            }
         }
         tx.commit()?;
         restrict_database_permissions(&self.path)?;

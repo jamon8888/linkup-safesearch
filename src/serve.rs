@@ -10,7 +10,7 @@
 //! The passphrase lives in server memory for the session and is never written anywhere.
 
 use crate::corpus_store::{
-    CorpusStore, SqliteCorpusStore, sanitized_document_id, sanitized_source_token,
+    CorpusStore, SqliteCorpusStore, VectorRecord, sanitized_document_id, sanitized_source_token,
 };
 use crate::detector::Detector;
 use crate::eval::{self, Gold};
@@ -1253,6 +1253,26 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
                     index.has_dense(),
                     started.elapsed()
                 );
+                if let Some(vectors) = index.dense_vectors() {
+                    let model_id = index.embedder_info().model;
+                    let records = vectors
+                        .into_iter()
+                        .map(|(chunk_id, doc_id, values)| VectorRecord {
+                            chunk_id,
+                            doc_id,
+                            dimensions: values.len(),
+                            model_id: model_id.clone(),
+                            values,
+                        })
+                        .collect::<Vec<_>>();
+                    if let Err(e) = task_app.corpus_store.put_vectors(&records) {
+                        eprintln!("[TRACE] index build: durable vector persistence failed: {e:#}");
+                        *job.error.lock().expect("job error") =
+                            Some(format!("durable vector persistence failed: {e:#}"));
+                        *job.status.lock().expect("job status") = "failed".into();
+                        return;
+                    }
+                }
                 let info = json!({
                     "chunks": index.chunks.len(), "dense": index.has_dense(), "dense_error": index.dense_error,
                     "embedder": index.embedder_info(), "ms": ms,
@@ -1370,9 +1390,15 @@ async fn search(State(app): State<Shared>, Json(body): Json<SearchBody>) -> ApiR
         return Err(bad("empty query"));
     }
     let vault = Vault::open_existing(&app.vault_path, &pass)?;
-    let (index, stale) = built_index(&app).await?;
     let pseudo = vault.pseudonymize(body.query.trim());
     let started = std::time::Instant::now();
+    let (index, stale) = match built_index(&app).await {
+        Ok(value) => value,
+        Err(_error) if body.mode != Mode::Semantic => {
+            return durable_lexical_search(&app, &body, &pseudo, started);
+        }
+        Err(error) => return Err(error),
+    };
     let hits = index
         .search(&pseudo, body.k.clamp(1, 20), body.mode)
         .await
@@ -1440,6 +1466,55 @@ async fn search(State(app): State<Shared>, Json(body): Json<SearchBody>) -> ApiR
         "query": body.query, "query_pseudonymized": pseudo, "mode": body.mode, "stale": stale,
         "embedder": index.embedder_info(), "dense_error": index.dense_error, "search_ms": search_ms,
         "results": results, "answer": answer_view, "llm": llm_view, "llm_error": llm_error,
+    })))
+}
+
+/// Search the durable FTS5 index when no in-memory index has been built yet.
+/// This keeps lexical/hybrid search useful after a restart; semantic ranking,
+/// extractive citations and LLM synthesis still require the full Build index path.
+fn durable_lexical_search(
+    app: &App,
+    body: &SearchBody,
+    pseudo: &str,
+    started: std::time::Instant,
+) -> ApiResult {
+    let hits = app
+        .corpus_store
+        .lexical_search(pseudo, body.k.clamp(1, 20))?;
+    let results = hits
+        .iter()
+        .enumerate()
+        .map(|(rank, hit)| {
+            json!({
+                "doc_id": hit.doc_id,
+                "source": hit.source_token,
+                "score": -hit.score,
+                "lexical_rank": rank + 1,
+                "lexical_score": -hit.score,
+                "semantic_rank": Value::Null,
+                "semantic_score": Value::Null,
+                "matched_terms": [],
+                "segments": [{ "text": hit.snippet, "cite": Value::Null }],
+            })
+        })
+        .collect::<Vec<_>>();
+    let llm_error = (body.answer.as_deref() == Some("llm")).then_some(
+        "LLM synthesis requires Build index so citations can be checked against document spans"
+            .to_string(),
+    );
+    Ok(Json(json!({
+        "query": body.query,
+        "query_pseudonymized": pseudo,
+        "mode": "lexical",
+        "backend": "sqlite_fts5",
+        "stale": false,
+        "embedder": app.embedder.info(),
+        "dense_error": "durable FTS5 fallback: Build index for semantic ranking and extractive answers",
+        "search_ms": started.elapsed().as_millis(),
+        "results": results,
+        "answer": Value::Null,
+        "llm": Value::Null,
+        "llm_error": llm_error,
     })))
 }
 

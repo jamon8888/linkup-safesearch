@@ -747,6 +747,24 @@ impl Index {
         self.dense.is_some()
     }
 
+    /// Return the dense passage vectors with stable chunk identities for durable storage.
+    /// The caller supplies the model identifier because the index deliberately does not own
+    /// the storage schema.
+    pub fn dense_vectors(&self) -> Option<Vec<(String, String, Vec<f32>)>> {
+        self.dense.as_ref().map(|vectors| {
+            vectors
+                .iter()
+                .enumerate()
+                .map(|(chunk_index, vector)| {
+                    let chunk = &self.chunks[chunk_index];
+                    let doc_id = self.docs[chunk.doc].id.clone();
+                    let chunk_id = format!("{doc_id}:{}-{}", chunk.start, chunk.end);
+                    (chunk_id, doc_id, vector.clone())
+                })
+                .collect()
+        })
+    }
+
     /// Chunk, tokenise and embed. `on_progress(done, total)` is called per embedding batch.
     /// An embedding failure does not fail the build: the index stays usable lexically and says why.
     pub async fn build(
