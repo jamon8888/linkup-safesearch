@@ -1,6 +1,6 @@
 [package]
 name = "linkup-safesearch"
-version = "0.1.0"
+version = "0.2.11"
 edition = "2024"
 rust-version = "1.92"
 description = "Local-first PII shield for legal dossiers: xberg extraction + GLiNER NER, reversible pseudonymization, public-source citation checks via Linkup"
