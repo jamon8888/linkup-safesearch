@@ -346,6 +346,8 @@ pub enum Role {
 pub struct EmbedderInfo {
     pub kind: &'static str,
     pub model: String,
+    /// Stable hash of this embedder's configuration, used as the durable vector key.
+    pub fingerprint: String,
     pub dims: usize,
     /// Trained on many languages: a French query can retrieve an English passage.
     pub multilingual: bool,
@@ -385,6 +387,11 @@ pub fn default_embed_model_dir() -> std::path::PathBuf {
 pub struct CandleEngine {
     dir: std::path::PathBuf,
     state: Mutex<Option<CandleModel>>,
+    /// Fingerprint of a complete artifact set, cached once ready: `info()` runs
+    /// on every status and search request and must not re-read the model files.
+    /// Incomplete directories stay uncached so a download in progress cannot
+    /// freeze a stale vector key.
+    fingerprint: std::sync::OnceLock<String>,
 }
 
 #[cfg(feature = "embeddings")]
@@ -402,6 +409,7 @@ impl CandleEngine {
         Self {
             dir,
             state: Mutex::new(None),
+            fingerprint: std::sync::OnceLock::new(),
         }
     }
 
@@ -580,11 +588,48 @@ impl Embedder {
         )
     }
 
+    /// Stable identity of the embedding configuration, used as the durable vector key.
+    ///
+    /// `info().model` is a display name: distinct concept lexicons and distinct local
+    /// model artifact directories can share it. Fingerprinting the configuration
+    /// prevents restoring vectors into a different coordinate system.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        match self {
+            Embedder::Hashing { dim } => format!("hashing:{dim}"),
+            Embedder::Concepts { groups } => {
+                let mut h = Sha256::new();
+                h.update(b"concepts\0");
+                for group in groups {
+                    h.update(b"group\0");
+                    for phrase in group {
+                        h.update(phrase.as_bytes());
+                        h.update(b"\0");
+                    }
+                }
+                format!("concepts:{:x}", h.finalize())
+            }
+            #[cfg(feature = "embeddings")]
+            Embedder::Candle { engine } => {
+                if let Some(cached) = engine.fingerprint.get() {
+                    return cached.clone();
+                }
+                let Some(fingerprint) = candle_fingerprint(&engine.dir) else {
+                    return "candle:incomplete".into();
+                };
+                let _ = engine.fingerprint.set(fingerprint.clone());
+                fingerprint
+            }
+        }
+    }
+
     pub fn info(&self) -> EmbedderInfo {
+        let fingerprint = self.fingerprint();
         match self {
             Embedder::Hashing { dim } => EmbedderInfo {
                 kind: "hashing",
                 model: "char 3-5-gram feature hashing".into(),
+                fingerprint,
                 dims: *dim,
                 multilingual: false,
                 semantic: false,
@@ -593,6 +638,7 @@ impl Embedder {
             Embedder::Concepts { groups } => EmbedderInfo {
                 kind: "concepts-test-double",
                 model: format!("hand-written lexicon, {} concepts", groups.len()),
+                fingerprint,
                 dims: groups.len(),
                 multilingual: true,
                 semantic: true,
@@ -602,6 +648,7 @@ impl Embedder {
             Embedder::Candle { engine } => EmbedderInfo {
                 kind: "candle",
                 model: "multilingual-e5-base".into(),
+                fingerprint,
                 dims: 768,
                 multilingual: true,
                 semantic: true,
@@ -640,6 +687,53 @@ impl Embedder {
             }
         }
     }
+}
+
+/// Fingerprint of a complete local embedding artifact directory, or `None` while
+/// any required artifact is missing or empty (for example during `install.sh`).
+///
+/// Small text artifacts are hashed by content; the ~1.1 GB weights file is
+/// identified by canonical path, byte length and modification time so a complete
+/// directory can be fingerprinted cheaply and cached for the lifetime of the process.
+#[cfg(feature = "embeddings")]
+fn candle_fingerprint(dir: &std::path::Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"candle\0");
+    let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    h.update(canonical.to_string_lossy().as_bytes());
+    h.update(b"\0");
+    for name in ["config.json", "tokenizer.json", "model.safetensors"] {
+        let path = dir.join(name);
+        let meta = std::fs::metadata(&path).ok()?;
+        if meta.len() == 0 {
+            return None;
+        }
+        h.update(name.as_bytes());
+        h.update(b":len=");
+        h.update(meta.len().to_string().as_bytes());
+        if let Ok(modified) = meta.modified() {
+            h.update(b":mtime=");
+            h.update(
+                format!(
+                    "{:?}",
+                    modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                )
+                .as_bytes(),
+            );
+        }
+        if name != "model.safetensors" {
+            let bytes = std::fs::read(&path).ok()?;
+            if bytes.is_empty() {
+                return None;
+            }
+            h.update(&bytes);
+        }
+        h.update(b"\0");
+    }
+    Some(format!("candle:{:x}", h.finalize()))
 }
 
 fn l2(mut v: Vec<f32>) -> Vec<f32> {
@@ -734,6 +828,12 @@ const RRF_K: f32 = 60.0;
 const POOL: usize = 50;
 
 impl Index {
+    fn chunk_id(&self, chunk_index: usize) -> String {
+        let chunk = &self.chunks[chunk_index];
+        let doc_id = &self.docs[chunk.doc].id;
+        format!("{doc_id}:{}-{}", chunk.start, chunk.end)
+    }
+
     pub fn chunk_text(&self, chunk: usize) -> &str {
         let c = &self.chunks[chunk];
         &self.docs[c.doc].text[c.start..c.end]
@@ -745,6 +845,23 @@ impl Index {
 
     pub fn has_dense(&self) -> bool {
         self.dense.is_some()
+    }
+
+    /// Return the dense passage vectors with stable chunk identities for durable storage.
+    /// The caller supplies the model identifier because the index deliberately does not own
+    /// the storage schema.
+    pub fn dense_vectors(&self) -> Option<Vec<(String, String, Vec<f32>)>> {
+        self.dense.as_ref().map(|vectors| {
+            vectors
+                .iter()
+                .enumerate()
+                .map(|(chunk_index, vector)| {
+                    let chunk = &self.chunks[chunk_index];
+                    let doc_id = self.docs[chunk.doc].id.clone();
+                    (self.chunk_id(chunk_index), doc_id, vector.clone())
+                })
+                .collect()
+        })
     }
 
     /// Chunk, tokenise and embed. `on_progress(done, total)` is called per embedding batch.
@@ -788,6 +905,101 @@ impl Index {
             bm25,
             dense,
             dense_error,
+            embedder,
+        })
+    }
+
+    /// Rebuild the searchable index around passage vectors that were already persisted.
+    ///
+    /// Chunking and BM25 construction are deterministic and happen locally. This method never
+    /// calls [`Embedder::embed`]; the supplied vectors are installed in chunk order after their
+    /// stable identities and dimensions have been checked. The tuple contract does not carry a
+    /// content hash, so content-hash validation belongs to the storage adapter that loads the
+    /// tuples. Document identity and chunk identity are still validated against the supplied
+    /// sanitized documents and the current chunking parameters.
+    pub fn from_persisted_vectors(
+        docs: Vec<CorpusDoc>,
+        embedder: Arc<Embedder>,
+        chunk_chars: usize,
+        vectors: Vec<(String, Vec<f32>)>,
+    ) -> Result<Self> {
+        let mut doc_ids = HashSet::with_capacity(docs.len());
+        for doc in &docs {
+            if doc.id.is_empty() {
+                bail!("cannot restore vectors for a document with an empty id");
+            }
+            if !doc_ids.insert(&doc.id) {
+                bail!("cannot restore vectors: duplicate document id {:?}", doc.id);
+            }
+        }
+
+        let mut chunks = Vec::new();
+        for (i, doc) in docs.iter().enumerate() {
+            chunks.extend(chunk_document(i, &doc.text, chunk_chars));
+        }
+        if vectors.len() != chunks.len() {
+            bail!(
+                "persisted vector coverage mismatch: got {} vectors for {} chunks",
+                vectors.len(),
+                chunks.len()
+            );
+        }
+
+        let expected_dims = embedder.info().dims;
+        let mut expected = HashMap::with_capacity(chunks.len());
+        for (chunk_index, chunk) in chunks.iter().enumerate() {
+            let doc_id = &docs[chunk.doc].id;
+            let chunk_id = format!("{doc_id}:{}-{}", chunk.start, chunk.end);
+            if expected.insert(chunk_id.clone(), chunk_index).is_some() {
+                bail!("cannot restore vectors: duplicate generated chunk id {chunk_id}");
+            }
+        }
+
+        let mut dense = vec![Vec::new(); chunks.len()];
+        let mut seen = HashSet::with_capacity(vectors.len());
+        for (chunk_id, vector) in vectors {
+            let Some(&chunk_index) = expected.get(&chunk_id) else {
+                bail!("persisted vector references unknown chunk id {chunk_id:?}");
+            };
+            if !seen.insert(chunk_id.clone()) {
+                bail!("persisted vectors contain duplicate chunk id {chunk_id:?}");
+            }
+            if vector.len() != expected_dims {
+                bail!(
+                    "persisted vector for chunk {chunk_id:?} has dimension {}, expected {expected_dims}",
+                    vector.len()
+                );
+            }
+            if vector.iter().any(|value| !value.is_finite()) {
+                bail!("persisted vector for chunk {chunk_id:?} contains a non-finite value");
+            }
+            dense[chunk_index] = vector;
+        }
+        if seen.len() != expected.len() {
+            let missing = expected
+                .keys()
+                .filter(|chunk_id| !seen.contains(*chunk_id))
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>();
+            bail!(
+                "persisted vector coverage is incomplete: missing {} chunk(s), including {missing:?}",
+                expected.len() - seen.len()
+            );
+        }
+
+        let chunk_terms: Vec<Vec<String>> = chunks
+            .iter()
+            .map(|chunk| terms(&docs[chunk.doc].text[chunk.start..chunk.end]))
+            .collect();
+        let bm25 = Bm25::build(&chunk_terms);
+        Ok(Self {
+            docs,
+            chunks,
+            chunk_terms,
+            bm25,
+            dense: (!dense.is_empty()).then_some(dense),
+            dense_error: None,
             embedder,
         })
     }
@@ -1396,6 +1608,47 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn embedder_fingerprint_distinguishes_same_dimension_different_configurations() {
+        let a = Embedder::concepts_from_json(r#"[["contract"],["banana"]]"#).unwrap();
+        let b = Embedder::concepts_from_json(r#"[["banana"],["contract"]]"#).unwrap();
+        let same = Embedder::concepts_from_json(r#"[["contract"],["banana"]]"#).unwrap();
+        assert_eq!(a.info().model, b.info().model);
+        assert_eq!(a.info().dims, b.info().dims);
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        assert_eq!(a.fingerprint(), same.fingerprint());
+        assert_eq!(a.info().fingerprint, a.fingerprint());
+        assert_ne!(Embedder::hashing().fingerprint(), a.fingerprint());
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn candle_fingerprint_is_cached_only_once_all_artifacts_are_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Arc::new(CandleEngine::new(dir.path().to_path_buf()));
+        let embedder = Embedder::Candle {
+            engine: engine.clone(),
+        };
+
+        let incomplete = embedder.fingerprint();
+        assert!(incomplete.starts_with("candle:incomplete"), "{incomplete}");
+        assert!(engine.fingerprint.get().is_none());
+
+        std::fs::write(dir.path().join("config.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("tokenizer.json"), "{}").unwrap();
+        assert_eq!(embedder.fingerprint(), incomplete);
+        assert!(engine.fingerprint.get().is_none());
+
+        std::fs::write(dir.path().join("model.safetensors"), b"synthetic-weights").unwrap();
+        let complete = embedder.fingerprint();
+        assert!(complete.starts_with("candle:"));
+        assert_ne!(complete, incomplete);
+        assert_eq!(
+            engine.fingerprint.get().map(String::as_str),
+            Some(complete.as_str())
+        );
+    }
+
     #[tokio::test]
     async fn cross_lingual_plumbing_with_the_concept_test_double() {
         let idx = quick_index(corpus(), concepts()).await.unwrap();
@@ -1461,6 +1714,119 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn restores_chunks_bm25_and_dense_vectors_without_reembedding() {
+        let original = quick_index(corpus(), Embedder::hashing()).await.unwrap();
+        let persisted = original
+            .dense_vectors()
+            .unwrap()
+            .into_iter()
+            .map(|(chunk_id, _, values)| (chunk_id, values))
+            .collect();
+
+        let restored =
+            Index::from_persisted_vectors(corpus(), Arc::new(Embedder::hashing()), 800, persisted)
+                .unwrap();
+
+        assert!(restored.has_dense());
+        assert_eq!(restored.chunks.len(), original.chunks.len());
+        assert_eq!(restored.chunk_terms, original.chunk_terms);
+        let hits = restored
+            .search("rupture brutale", 3, Mode::Semantic)
+            .await
+            .unwrap();
+        assert_eq!(hits[0].doc_id, "D1");
+        assert!(hits[0].semantic_rank.is_some());
+    }
+
+    #[test]
+    fn persisted_vector_restore_rejects_incomplete_and_mismatched_data() {
+        let docs = vec![CorpusDoc {
+            id: "D1".into(),
+            source: "memo.md".into(),
+            text: "A sanitized sentence about a contract.".into(),
+        }];
+        let chunk = chunk_document(0, &docs[0].text, 800)[0].clone();
+        let chunk_id = format!("D1:{}-{}", chunk.start, chunk.end);
+
+        let err =
+            Index::from_persisted_vectors(docs.clone(), Arc::new(Embedder::hashing()), 800, vec![])
+                .err()
+                .unwrap();
+        assert!(err.to_string().contains("coverage mismatch"));
+
+        let err = Index::from_persisted_vectors(
+            docs.clone(),
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![("D1:0-999".into(), vec![0.0; 1024])],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("unknown chunk id"));
+
+        let err = Index::from_persisted_vectors(
+            docs.clone(),
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![(chunk_id.clone(), vec![0.0; 1])],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("expected 1024"));
+
+        let two_docs = vec![
+            docs[0].clone(),
+            CorpusDoc {
+                id: "D2".into(),
+                source: "b.md".into(),
+                text: "A second sanitized sentence about a contract.".into(),
+            },
+        ];
+        let err = Index::from_persisted_vectors(
+            two_docs,
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![
+                (chunk_id.clone(), vec![0.0; 1024]),
+                (chunk_id.clone(), vec![0.0; 1024]),
+            ],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("duplicate chunk id"));
+
+        let err = Index::from_persisted_vectors(
+            docs,
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![(chunk_id, vec![f32::NAN; 1024])],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("non-finite value"));
+    }
+
+    #[test]
+    fn persisted_vector_restore_rejects_duplicate_document_ids() {
+        let docs = vec![
+            CorpusDoc {
+                id: "D1".into(),
+                source: "a.md".into(),
+                text: "First document.".into(),
+            },
+            CorpusDoc {
+                id: "D1".into(),
+                source: "b.md".into(),
+                text: "Second document.".into(),
+            },
+        ];
+        let err = Index::from_persisted_vectors(docs, Arc::new(Embedder::hashing()), 800, vec![])
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("duplicate document id"));
     }
 
     #[tokio::test]

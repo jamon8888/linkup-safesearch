@@ -652,18 +652,17 @@ pub async fn run(opts: &IngestOptions) -> Result<Manifest> {
     let mut manifest = Manifest::default();
 
     for (path, display) in files {
-        eprintln!(
-            "[TRACE] ingest::run: processing {:?} (elapsed {:?})",
-            display,
-            run_start.elapsed()
-        );
         // File names are PII too (client names): they go through the vault like any other value.
         let doc_token = vault.register(DOC_CATEGORY, &display);
         let n = parse_token(&doc_token).map(|(_, n)| n).unwrap_or(0);
         let id = format!("doc-{n:03}");
+        eprintln!(
+            "[TRACE] ingest::run: processing {doc_token} (elapsed {:?})",
+            run_start.elapsed()
+        );
         match process(&mut vault, &path, &id, opts).await {
             Ok((sanitized, mut report)) => {
-                report.source = display.clone();
+                report.source = doc_token.clone();
                 // Invariant: no sanitized file exists whose tokens are missing from the on-disk vault.
                 vault.save(&opts.vault_path, &opts.passphrase)?;
                 std::fs::write(opts.out_dir.join(format!("{id}.md")), sanitized)?;
@@ -674,7 +673,7 @@ pub async fn run(opts: &IngestOptions) -> Result<Manifest> {
                 manifest.failures.push(Failure {
                     id,
                     error: format!("{e:#}"),
-                    source: display.clone(),
+                    source: doc_token.clone(),
                 });
             }
         }

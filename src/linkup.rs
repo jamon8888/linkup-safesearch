@@ -1,6 +1,6 @@
 //! A typed client for the whole Linkup API (https://docs.linkup.so, checked December 2026):
 //! `/search`, `/fetch`, `/research` (async), `/tasks` (batch, async), `/extract` (closed beta),
-//! `/credits/balance`.
+//! `/rewind/search`, `/rewind/fetch` (beta), `/responses`, and `/credits/balance`.
 //!
 //! What it adds on top of raw HTTP, because a legal workflow needs it:
 //! - **pre-flight validation** of documented limits (a rejected request is a wasted round-trip);
@@ -174,12 +174,17 @@ pub fn estimate(op: Op, body: &Value) -> f64 {
                         match t.get("type").and_then(Value::as_str) {
                             Some("fetch") => estimate(Op::Fetch, &input),
                             Some("research") => estimate(Op::ResearchStart, &input),
+                            Some("extract") => estimate(Op::ExtractStart, &input),
                             _ => estimate(Op::Search, &input),
                         }
                     })
                     .sum()
             })
             .unwrap_or(0.0),
+        // Extract pricing is variable; use the documented lower-bound estimate so a
+        // budget guard never silently treats this beta operation as free.
+        Op::ExtractStart => 2.0,
+        Op::RewindSearch | Op::RewindFetch => 0.001,
         _ => 0.0,
     }
 }
@@ -207,6 +212,9 @@ pub enum Op {
     ExtractStart,
     ExtractGet,
     ExtractList,
+    RewindSearch,
+    RewindFetch,
+    Responses,
     Credits,
 }
 
@@ -224,6 +232,9 @@ impl Op {
             "extract" => Op::ExtractStart,
             "extract_get" => Op::ExtractGet,
             "extract_list" => Op::ExtractList,
+            "rewind_search" => Op::RewindSearch,
+            "rewind_fetch" => Op::RewindFetch,
+            "responses" => Op::Responses,
             "credits" => Op::Credits,
             _ => return None,
         })
@@ -247,6 +258,9 @@ impl Op {
             Op::ExtractStart => ("POST", "/extract".into()),
             Op::ExtractGet => ("GET", format!("/extract/{id}")),
             Op::ExtractList => ("GET", "/extract".into()),
+            Op::RewindSearch => ("POST", "/rewind/search".into()),
+            Op::RewindFetch => ("POST", "/rewind/fetch".into()),
+            Op::Responses => ("POST", "/responses".into()),
             Op::Credits => ("GET", "/credits/balance".into()),
         }
     }
@@ -293,12 +307,33 @@ fn is_date(s: &str) -> bool {
         && b.iter()
             .enumerate()
             .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-        && (1..=12).contains(&s[5..7].parse::<u32>().unwrap_or(0))
-        && (1..=31).contains(&s[8..10].parse::<u32>().unwrap_or(0))
+        && valid_date_parts(
+            s[0..4].parse::<u32>().unwrap_or(0),
+            s[5..7].parse::<u32>().unwrap_or(0),
+            s[8..10].parse::<u32>().unwrap_or(0),
+        )
 }
 
-fn check_domains(label: &str, domains: &[String]) -> Result<(), LinkupError> {
-    if domains.len() > 100 {
+fn valid_date_parts(year: u32, month: u32, day: u32) -> bool {
+    if year == 0 || !(1..=12).contains(&month) {
+        return false;
+    }
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    (1..=days).contains(&day)
+}
+
+fn date_after_linkup_lower_bound(value: &str) -> bool {
+    value > "1970-01-01"
+}
+
+fn check_domains(label: &str, domains: &[String], max: Option<usize>) -> Result<(), LinkupError> {
+    if max.is_some_and(|limit| domains.len() > limit) {
         return Err(LinkupError::client(format!("{label}: at most 100 domains")));
     }
     Ok(())
@@ -348,11 +383,10 @@ impl SearchRequest {
                 "includeSources only applies to structured",
             ));
         }
-        check_domains("includeDomains", &self.include_domains)?;
-        check_domains("excludeDomains", &self.exclude_domains)?;
+        check_domains("includeDomains", &self.include_domains, Some(100))?;
         for (label, d) in [("fromDate", &self.from_date), ("toDate", &self.to_date)] {
             if let Some(d) = d
-                && !is_date(d)
+                && (!is_date(d) || !date_after_linkup_lower_bound(d))
             {
                 return Err(LinkupError::client(format!("{label}: YYYY-MM-DD")));
             }
@@ -366,6 +400,9 @@ impl SearchRequest {
             && !(1..=20).contains(&n)
         {
             return Err(LinkupError::client("maxResults: 1..=20"));
+        }
+        if self.max_tokens_per_snippet == Some(0) {
+            return Err(LinkupError::client("maxTokensPerSnippet: must be positive"));
         }
         Ok(())
     }
@@ -382,6 +419,8 @@ pub struct FetchRequest {
     pub render_js: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_raw_html: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_raw_content: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extract_images: Option<bool>,
     /// A JSON Schema *object* (unlike search, not a string).
@@ -414,9 +453,90 @@ impl FetchRequest {
             }
         }
         if let Some(s) = &self.schema
-            && !s.is_object()
+            && (!s.is_object() || s.get("type").and_then(Value::as_str) != Some("object"))
         {
-            return Err(LinkupError::client("schema: must be a JSON Schema object"));
+            return Err(LinkupError::client(
+                "schema: must be a JSON Schema object with type=object",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractRequest {
+    pub q: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_urls: Option<bool>,
+}
+
+impl ExtractRequest {
+    pub fn validate(&self) -> Result<(), LinkupError> {
+        if self.q.trim().is_empty() {
+            return Err(LinkupError::client("q: required"));
+        }
+        if !(self.url.starts_with("http://") || self.url.starts_with("https://")) {
+            return Err(LinkupError::client(
+                "url: must start with http:// or https://",
+            ));
+        }
+        if let Some(schema) = &self.schema
+            && (!schema.is_object() || schema.get("type").and_then(Value::as_str) != Some("object"))
+        {
+            return Err(LinkupError::client(
+                "schema: must be a JSON Schema object with type=object",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindSearchRequest {
+    pub q: String,
+    pub as_of: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_results: Option<u32>,
+}
+
+impl RewindSearchRequest {
+    pub fn validate(&self) -> Result<(), LinkupError> {
+        if self.q.trim().is_empty() {
+            return Err(LinkupError::client("q: required"));
+        }
+        if !is_date(&self.as_of) {
+            return Err(LinkupError::client("asOf: YYYY-MM-DD"));
+        }
+        if let Some(n) = self.max_results
+            && !(1..=100).contains(&n)
+        {
+            return Err(LinkupError::client("maxResults: 1..=100"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindFetchRequest {
+    pub url: String,
+    pub as_of: String,
+}
+
+impl RewindFetchRequest {
+    pub fn validate(&self) -> Result<(), LinkupError> {
+        if !(self.url.starts_with("http://") || self.url.starts_with("https://")) {
+            return Err(LinkupError::client(
+                "url: must start with http:// or https://",
+            ));
+        }
+        if !is_date(&self.as_of) {
+            return Err(LinkupError::client("asOf: YYYY-MM-DD"));
         }
         Ok(())
     }
@@ -452,9 +572,11 @@ impl ResearchRequest {
             return Err(LinkupError::client("q: required"));
         }
         if let Some(m) = &self.mode
-            && !["answer", "investigate", "research"].contains(&m.as_str())
+            && !["answer", "auto", "investigate", "research"].contains(&m.as_str())
         {
-            return Err(LinkupError::client("mode: answer | investigate | research"));
+            return Err(LinkupError::client(
+                "mode: answer | auto | investigate | research",
+            ));
         }
         if let Some(d) = &self.reasoning_depth
             && !["S", "M", "L", "XL"].contains(&d.as_str())
@@ -475,14 +597,18 @@ impl ResearchRequest {
             (_, Some(schema)) => check_schema_string(schema)?,
             _ => {}
         }
-        check_domains("includeDomains", &self.include_domains)?;
-        check_domains("excludeDomains", &self.exclude_domains)?;
+        check_domains("includeDomains", &self.include_domains, Some(100))?;
         for (label, d) in [("fromDate", &self.from_date), ("toDate", &self.to_date)] {
             if let Some(d) = d
-                && !is_date(d)
+                && (!is_date(d) || !date_after_linkup_lower_bound(d))
             {
                 return Err(LinkupError::client(format!("{label}: YYYY-MM-DD")));
             }
+        }
+        if let (Some(a), Some(b)) = (&self.from_date, &self.to_date)
+            && a > b
+        {
+            return Err(LinkupError::client("fromDate must not be after toDate"));
         }
         Ok(())
     }
@@ -497,6 +623,14 @@ pub fn validate_body(op: Op, body: &Value) -> Result<(), LinkupError> {
         Op::Search => typed::<SearchRequest>(body)?.validate(),
         Op::Fetch => typed::<FetchRequest>(body)?.validate(),
         Op::ResearchStart => typed::<ResearchRequest>(body)?.validate(),
+        Op::RewindSearch => typed::<RewindSearchRequest>(body)?.validate(),
+        Op::RewindFetch => typed::<RewindFetchRequest>(body)?.validate(),
+        Op::Responses => {
+            if !body.is_object() {
+                return Err(LinkupError::client("body: a JSON object is required"));
+            }
+            Ok(())
+        }
         Op::TasksCreate => {
             let items = body
                 .as_array()
@@ -510,7 +644,10 @@ pub fn validate_body(op: Op, body: &Value) -> Result<(), LinkupError> {
                     Some("search") => typed::<SearchRequest>(&input)?.validate(),
                     Some("fetch") => typed::<FetchRequest>(&input)?.validate(),
                     Some("research") => typed::<ResearchRequest>(&input)?.validate(),
-                    _ => Err(LinkupError::client("type: search | fetch | research")),
+                    Some("extract") => typed::<ExtractRequest>(&input)?.validate(),
+                    _ => Err(LinkupError::client(
+                        "type: search | fetch | research | extract",
+                    )),
                 };
                 r.map_err(|mut e| {
                     e.message = format!("tasks[{i}]: {}", e.message);
@@ -519,17 +656,7 @@ pub fn validate_body(op: Op, body: &Value) -> Result<(), LinkupError> {
             }
             Ok(())
         }
-        Op::ExtractStart => {
-            if body
-                .get("q")
-                .and_then(Value::as_str)
-                .is_none_or(|q| q.trim().is_empty())
-                || body.get("url").and_then(Value::as_str).is_none()
-            {
-                return Err(LinkupError::client("extract: q and url are required"));
-            }
-            Ok(())
-        }
+        Op::ExtractStart => typed::<ExtractRequest>(body)?.validate(),
         _ => Ok(()),
     }
 }
@@ -635,10 +762,11 @@ impl Client {
                 .build()?,
             base,
             key: api_key.trim().to_string(),
-            // 8 requests/s: under the documented 10 QPS per organization.
+            // 5 requests/s: safe for the stricter Rewind limit (and below the
+            // 10 QPS Search/Fetch organization limit).
             throttle: Arc::new(Throttle {
                 next: tokio::sync::Mutex::new(Instant::now()),
-                interval: Duration::from_millis(125),
+                interval: Duration::from_millis(200),
             }),
             ledger: Arc::new(Mutex::new(Ledger::default())),
             max_attempts: 3,
@@ -701,6 +829,18 @@ impl Client {
         id: Option<&str>,
         body: Option<&Value>,
     ) -> Result<Call, LinkupError> {
+        self.call_with_query(op, id, body, &[]).await
+    }
+
+    /// Call an operation with query-string parameters. Array values can be
+    /// represented by repeated `(name, value)` pairs (used by task filters).
+    pub async fn call_with_query(
+        &self,
+        op: Op,
+        id: Option<&str>,
+        body: Option<&Value>,
+        query: &[(String, String)],
+    ) -> Result<Call, LinkupError> {
         if op.needs_id()
             && id.is_none_or(|i| {
                 i.is_empty()
@@ -716,10 +856,23 @@ impl Client {
         if let Some(b) = body {
             validate_body(op, b)?;
         }
+        let (method, path) = op.route(id);
+        let mut parsed =
+            reqwest::Url::parse(&format!("{}{}", self.base, path)).map_err(|e| LinkupError {
+                status: None,
+                code: "CLIENT_URL".into(),
+                message: e.to_string(),
+                details: vec![],
+            })?;
+        if !query.is_empty() {
+            let mut pairs = parsed.query_pairs_mut();
+            for (key, value) in query {
+                pairs.append_pair(key, value);
+            }
+        }
+        let url = parsed.to_string();
         let cost = body.map(|b| estimate(op, b)).unwrap_or(0.0);
         self.reserve(cost)?;
-        let (method, path) = op.route(id);
-        let url = format!("{}{}", self.base, path);
         let started = Instant::now();
         let mut last: Option<LinkupError> = None;
 
@@ -806,6 +959,76 @@ impl Client {
         self.call(Op::ResearchGet, Some(id), None).await
     }
 
+    pub async fn rewind_search(&self, req: &RewindSearchRequest) -> Result<Call, LinkupError> {
+        req.validate()?;
+        self.call(
+            Op::RewindSearch,
+            None,
+            Some(&serde_json::to_value(req).expect("serializable")),
+        )
+        .await
+    }
+
+    pub async fn rewind_fetch(&self, req: &RewindFetchRequest) -> Result<Call, LinkupError> {
+        req.validate()?;
+        self.call(
+            Op::RewindFetch,
+            None,
+            Some(&serde_json::to_value(req).expect("serializable")),
+        )
+        .await
+    }
+
+    /// Download the short-lived NDJSON result returned by a completed Extract
+    /// task. The result URL is presigned, so the API key is deliberately not
+    /// forwarded to that URL.
+    pub async fn download_extract_rows(&self, result_url: &str) -> Result<Vec<Value>, LinkupError> {
+        let parsed = reqwest::Url::parse(result_url).map_err(|e| LinkupError {
+            status: None,
+            code: "CLIENT_URL".into(),
+            message: format!("invalid extract result URL: {e}"),
+            details: vec![],
+        })?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(LinkupError::client(
+                "extract result URL must use http:// or https://",
+            ));
+        }
+        let response = self
+            .http
+            .get(parsed)
+            .send()
+            .await
+            .map_err(|e| LinkupError {
+                status: None,
+                code: "NETWORK".into(),
+                message: e.without_url().to_string(),
+                details: vec![],
+            })?;
+        let status = response.status().as_u16();
+        let text = response.text().await.map_err(|e| LinkupError {
+            status: Some(status),
+            code: "NETWORK".into(),
+            message: e.without_url().to_string(),
+            details: vec![],
+        })?;
+        if !(200..300).contains(&status) {
+            let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+            return Err(LinkupError::from_response(status, &body));
+        }
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                serde_json::from_str(line).map_err(|e| LinkupError {
+                    status: None,
+                    code: "INVALID_NDJSON".into(),
+                    message: e.to_string(),
+                    details: vec![],
+                })
+            })
+            .collect()
+    }
+
     pub async fn credits(&self) -> Result<f64, LinkupError> {
         let c = self.call(Op::Credits, None, None).await?;
         c.body
@@ -856,13 +1079,20 @@ pub fn guard_text(text: &str, vault: Option<&Vault>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Apply [`guard_text`] to every string in a JSON body (API explorer, tasks batches).
+/// Apply [`guard_text`] to every key and scalar in a JSON value (API explorer,
+/// tasks batches). Numbers and booleans are checked in the textual form in which
+/// query parameters and outbound JSON can carry them.
 pub fn guard_json(value: &Value, vault: Option<&Vault>) -> anyhow::Result<()> {
     match value {
         Value::String(s) => guard_text(s, vault),
+        Value::Number(n) => guard_text(&n.to_string(), vault),
+        Value::Bool(b) => guard_text(&b.to_string(), vault),
         Value::Array(a) => a.iter().try_for_each(|v| guard_json(v, vault)),
-        Value::Object(o) => o.values().try_for_each(|v| guard_json(v, vault)),
-        _ => Ok(()),
+        Value::Object(o) => o.iter().try_for_each(|(k, v)| {
+            guard_text(k, vault)?;
+            guard_json(v, vault)
+        }),
+        Value::Null => Ok(()),
     }
 }
 
@@ -984,6 +1214,21 @@ mod tests {
             ..Default::default()
         };
         assert!(r.validate().is_ok());
+
+        let rewind = RewindSearchRequest {
+            q: "article 1240".into(),
+            as_of: "2026-03-12".into(),
+            max_results: Some(100),
+        };
+        assert!(rewind.validate().is_ok());
+        let mut too_many = rewind.clone();
+        too_many.max_results = Some(101);
+        assert!(too_many.validate().is_err());
+        let rewind_fetch = RewindFetchRequest {
+            url: "https://example.org/page".into(),
+            as_of: "2026-03-12".into(),
+        };
+        assert!(rewind_fetch.validate().is_ok());
     }
 
     #[test]
@@ -1001,6 +1246,15 @@ mod tests {
             "unset options are omitted"
         );
         assert!(v["structuredOutputSchema"].is_string());
+
+        let rewind = serde_json::to_value(RewindSearchRequest {
+            q: "q".into(),
+            as_of: "2026-03-12".into(),
+            max_results: Some(10),
+        })
+        .unwrap();
+        assert_eq!(rewind["asOf"], "2026-03-12");
+        assert_eq!(rewind["maxResults"], 10);
     }
 
     #[test]
@@ -1048,6 +1302,35 @@ mod tests {
             guard_json(&json!({"q": "voir [PERSON_1]"}), None).is_err(),
             "raw tokens never leave"
         );
+        assert!(guard_json(&json!({"Jean Dupont": "x"}), Some(&v)).is_err());
+        assert!(guard_json(&json!({"cursor": 123456789}), Some(&v)).is_ok());
+
+        let mut numbers = Vault::new();
+        numbers.register("IBAN", "123456789");
+        assert!(guard_json(&json!({"cursor": 123456789}), Some(&numbers)).is_err());
+        assert!(guard_json(&json!({"ok": true}), Some(&numbers)).is_ok());
+        let mut booleans = Vault::new();
+        booleans.register("FLAG", "true");
+        assert!(guard_json(&json!({"ok": true}), Some(&booleans)).is_err());
+    }
+
+    #[tokio::test]
+    async fn invalid_base_url_does_not_charge_the_budget() {
+        let c = Client::new("k", Some("not-a-url")).unwrap();
+        let err = c
+            .call_with_query(
+                Op::Search,
+                None,
+                Some(
+                    &json!({"q": "article 1240", "depth": "flash", "outputType": "searchResults"}),
+                ),
+                &[("page".into(), "1".into())],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "CLIENT_URL");
+        assert_eq!(c.spent(), 0.0);
+        assert_eq!(c.calls(), 0);
     }
 
     #[tokio::test]
@@ -1067,6 +1350,35 @@ mod tests {
         assert_eq!(
             err.code, "CLIENT_VALIDATION",
             "path parameters are validated"
+        );
+    }
+
+    #[tokio::test]
+    async fn extract_download_body_failure_keeps_http_status() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut buf).await;
+            // Announce a body, then close before sending it so reading the body fails.
+            let _ = tokio::io::AsyncWriteExt::write_all(
+                &mut socket,
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 40\r\nConnection: close\r\n\r\nshort",
+            )
+            .await;
+            drop(socket);
+        });
+        let c = Client::new("k", None).unwrap();
+        let err = c
+            .download_extract_rows(&format!("http://{addr}/rows"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "NETWORK");
+        assert_eq!(
+            err.status,
+            Some(503),
+            "HTTP status survives a body-read error"
         );
     }
 }

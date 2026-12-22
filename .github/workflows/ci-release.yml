@@ -52,13 +52,19 @@ jobs:
   build-macos-silicon:
     name: macOS Apple Silicon
     needs: [build-ui]
-    runs-on: macos-latest
+    # The arm64 pools (macos-latest, macos-15, macos-26) are starved: queued jobs are
+    # cancelled after 15 minutes with zero steps and no runner assigned (heads 45e9ef1,
+    # 14e7545 and 89bc780), which fails the required status check and blocks merges and
+    # releases (actions/runner-images#15291). The Intel pool has capacity, and Rust
+    # cross-compiles between Apple targets on the same SDK, so build the arm64 binary
+    # on an Intel runner instead of waiting for an arm64 runner.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
       - name: Build
-        run: cargo build --release --locked --features gliner2,embeddings
+        run: cargo build --release --locked --features gliner2,embeddings --target aarch64-apple-darwin
       - name: Download UI
         uses: actions/download-artifact@v4
         with:
@@ -67,9 +73,11 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist/bin
-          cp target/release/linkup-safesearch dist/bin/linkup-safesearch
+          cp target/aarch64-apple-darwin/release/linkup-safesearch dist/bin/linkup-safesearch
           chmod +x dist/bin/linkup-safesearch
           cd dist && tar -czf ../linkup-safesearch-macos-aarch64.tar.gz .
+      - name: Verify architecture
+        run: lipo -info dist/bin/linkup-safesearch
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

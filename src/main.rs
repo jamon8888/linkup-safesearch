@@ -268,7 +268,15 @@ fn passphrase(cli: &Cli) -> Result<String> {
 /// stack is 2 MiB; a PDF in a debug build overflowed it and aborted the whole server. 32 MiB costs
 /// virtual address space only.
 fn main() -> Result<()> {
+    // Load a developer's cwd `.env`, then also the installer-managed `.env` next to
+    // the release binary. `dotenvy` does not overwrite an already exported value,
+    // so explicit environment variables keep precedence in both launch modes.
     let _ = dotenvy::dotenv();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let _ = dotenvy::from_path(dir.join(".env"));
+    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(32 * 1024 * 1024)

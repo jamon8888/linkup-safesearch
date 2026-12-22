@@ -54,6 +54,9 @@ pub async fn spawn() -> anyhow::Result<String> {
         .route("/tasks/{id}", get(get_job))
         .route("/extract", post(extract_beta).get(list_jobs))
         .route("/extract/{id}", get(get_job))
+        .route("/rewind/search", post(rewind_search))
+        .route("/rewind/fetch", post(rewind_fetch))
+        .route("/responses", post(responses))
         .route("/credits/balance", get(credits));
     let app = Router::new().nest("/v1", v1).with_state(state);
     tokio::spawn(async move {
@@ -319,6 +322,20 @@ async fn tasks_create(
     if let Err(r) = auth(&headers).and_then(|_| validation(Op::TasksCreate, &body)) {
         return r;
     }
+    // The direct /extract route is closed beta; do not charge for or enqueue an
+    // Extract batch task that could only complete with Search output.
+    if body.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|t| t.get("type").and_then(Value::as_str) == Some("extract"))
+    }) {
+        return envelope_error(
+            403,
+            "FORBIDDEN",
+            "Extract tasks are in closed beta and not enabled for this organization",
+            vec![],
+        );
+    }
     if let Err(r) = charge(&st, linkup::estimate(Op::TasksCreate, &body)) {
         return r;
     }
@@ -347,6 +364,64 @@ async fn extract_beta(headers: HeaderMap, Json(body): Json<Value>) -> Response {
         "Extract is in closed beta and not enabled for this organization",
         vec![],
     )
+}
+
+async fn rewind_search(
+    State(st): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(r) = auth(&headers).and_then(|_| validation(Op::RewindSearch, &body)) {
+        return r;
+    }
+    if let Err(r) = charge(&st, linkup::estimate(Op::RewindSearch, &body)) {
+        return r;
+    }
+    let q = body.get("q").and_then(Value::as_str).unwrap_or("");
+    let as_of = body.get("asOf").and_then(Value::as_str).unwrap_or("");
+    ok(json!({
+        "results": [{
+            "name": "[mock] historical result",
+            "url": fake_url("archive.example.org", q, 0),
+            "content": format!("[mock] synthetic revision visible on {as_of}"),
+            "validFrom": as_of,
+            "validTo": null
+        }]
+    }))
+}
+
+async fn rewind_fetch(
+    State(st): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(r) = auth(&headers).and_then(|_| validation(Op::RewindFetch, &body)) {
+        return r;
+    }
+    if let Err(r) = charge(&st, linkup::estimate(Op::RewindFetch, &body)) {
+        return r;
+    }
+    let url = body.get("url").and_then(Value::as_str).unwrap_or("");
+    let as_of = body.get("asOf").and_then(Value::as_str).unwrap_or("");
+    ok(json!({
+        "name": "[mock] historical page",
+        "url": url,
+        "content": format!("# [mock] revision\n\nVisible on {as_of}."),
+        "validFrom": as_of,
+        "validTo": null
+    }))
+}
+
+async fn responses(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if let Err(r) = auth(&headers).and_then(|_| validation(Op::Responses, &body)) {
+        return r;
+    }
+    ok(json!({
+        "id": "resp_mock_0001",
+        "object": "response",
+        "status": "completed",
+        "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "[mock] Linkup Responses result"}]}]
+    }))
 }
 
 async fn get_job(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Response {
@@ -418,7 +493,10 @@ async fn credits(State(st): State<Shared>, headers: HeaderMap) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linkup::{Client, FetchRequest, ResearchRequest, answer_schema, search_request};
+    use crate::linkup::{
+        Client, FetchRequest, ResearchRequest, RewindFetchRequest, RewindSearchRequest,
+        answer_schema, search_request,
+    };
     use std::time::Duration;
 
     async fn client(key: &str) -> Client {
@@ -550,6 +628,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn extract_batch_task_is_rejected_before_charging() {
+        let c = client("k").await;
+        let batch = json!([
+            {"type": "search", "input": {"q": "a", "depth": "fast", "outputType": "searchResults"}},
+            {"type": "extract", "input": {"q": "a", "url": "https://a.fr"}}
+        ]);
+        let e = c
+            .call(Op::TasksCreate, None, Some(&batch))
+            .await
+            .unwrap_err();
+        assert_eq!(e.status, Some(403));
+        assert!(e.message.contains("closed beta"));
+        assert_eq!(c.spent(), 0.0, "rejected Extract batch must not be charged");
+        assert!((c.credits().await.unwrap() - 10.0).abs() < 1e-9);
+    }
+
+    #[tokio::test]
     async fn fetch_extract_and_credits() {
         let c = client("k").await;
         let f = FetchRequest {
@@ -576,5 +671,43 @@ mod tests {
         assert_eq!(e.status, Some(403), "closed beta");
         let _ = answer_schema();
         assert!((c.credits().await.unwrap() - (10.0 - 0.002)).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn rewind_and_responses_are_available_in_the_offline_mock() {
+        let c = client("k").await;
+        let historical = c
+            .rewind_search(&RewindSearchRequest {
+                q: "article 1240".into(),
+                as_of: "2024-01-01".into(),
+                max_results: Some(5),
+            })
+            .await
+            .unwrap();
+        assert_eq!(historical.body["results"][0]["validFrom"], "2024-01-01");
+
+        let page = c
+            .rewind_fetch(&RewindFetchRequest {
+                url: "https://legifrance.gouv.fr/x".into(),
+                as_of: "2024-01-01".into(),
+            })
+            .await
+            .unwrap();
+        assert!(
+            page.body["content"]
+                .as_str()
+                .unwrap()
+                .contains("2024-01-01")
+        );
+
+        let response = c
+            .call(
+                Op::Responses,
+                None,
+                Some(&json!({"model": "linkup-search", "input": "q"})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.body["status"], "completed");
     }
 }

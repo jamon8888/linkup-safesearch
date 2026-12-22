@@ -45,6 +45,23 @@ const TABS: Array<{key: TabKey; label: string; icon: string}> = [
   {key: 'lab', label: 'Research lab', icon: '⚗'},
 ];
 
+const LINKUP_OPS = [
+  'search', 'fetch', 'research', 'research_get', 'research_list',
+  'tasks', 'task_get', 'tasks_list', 'extract', 'extract_get',
+  'extract_list', 'rewind_search', 'rewind_fetch', 'responses', 'credits',
+] as const;
+
+const LINKUP_DEFAULTS: Record<string, unknown> = {
+  search: {q: 'article 1240 du Code civil', depth: 'standard', outputType: 'sourcedAnswer'},
+  fetch: {url: 'https://www.legifrance.gouv.fr/'},
+  research: {q: 'Conditions de la rupture brutale de relations commerciales', mode: 'answer', reasoningDepth: 'S', outputType: 'sourcedAnswer'},
+  tasks: [{type: 'search', input: {q: 'article 1240 du Code civil', depth: 'flash', outputType: 'searchResults'}}, {type: 'fetch', input: {url: 'https://www.legifrance.gouv.fr/'}}],
+  extract: {q: 'decisions citing article 1240', url: 'https://www.courdecassation.fr/'},
+  rewind_search: {q: 'article 1240 du Code civil', asOf: '2024-01-01', maxResults: 10},
+  rewind_fetch: {url: 'https://www.legifrance.gouv.fr/', asOf: '2024-01-01'},
+  responses: {model: 'linkup-search', input: 'What does article 1240 of the Civil Code provide?'},
+};
+
 function Section({title, children, aside}: {title: string; children: ReactNode; aside?: ReactNode}) {
   return (
     <Card>
@@ -75,6 +92,19 @@ function AppInner() {
   const [files, setFiles] = useState<File[]>([]);
   const [confirmErase, setConfirmErase] = useState(false);
   const [terms, setTerms] = useState('');
+  const [linkupApiKey, setLinkupApiKey] = useState('');
+  const [linkupDepth, setLinkupDepth] = useState('standard');
+  const [linkupOutput, setLinkupOutput] = useState('sourcedAnswer');
+  const [linkupOfficialOnly, setLinkupOfficialOnly] = useState(false);
+  const [linkupGround, setLinkupGround] = useState(true);
+  const [linkupVerify, setLinkupVerify] = useState(false);
+  const [linkupBudget, setLinkupBudget] = useState('0.50');
+  const [linkupOverride, setLinkupOverride] = useState('');
+  const [apiOp, setApiOp] = useState<string>('search');
+  const [apiId, setApiId] = useState('');
+  const [apiBody, setApiBody] = useState(() => JSON.stringify(LINKUP_DEFAULTS.search, null, 2));
+  const [apiQuery, setApiQuery] = useState('');
+  const [apiResult, setApiResult] = useState<any>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -121,7 +151,7 @@ function AppInner() {
       const finished = await pollJob(job.id, (j) => {
         if (j.total) setProgress(50 + Math.round((j.done / j.total) * 50));
       });
-      if (finished.status === 'failed') throw new Error(finished.error || 'index failed');
+      if (finished.status !== 'done') throw new Error(finished.error || 'index failed');
       setProgress(100);
       toast({type: 'info', body: 'Sample dossier indexed.'});
     });
@@ -133,14 +163,68 @@ function AppInner() {
       const finished = await pollJob(job.id, (j) => {
         if (j.total) setProgress(Math.round((j.done / j.total) * 100));
       });
-      if (finished.status === 'failed') throw new Error(finished.error || 'index failed');
+      if (finished.status !== 'done') throw new Error(finished.error || 'index failed');
     });
   }
 
   async function ask() {
     await withBusy(async () => {
-      setResult(await api('/ask', {json: {query, k: 6, depth: 'flash', output_type: 'sourcedAnswer', ground_query: true, budget_usd: 0.5}}));
+      const rawBudget = linkupBudget.trim();
+      let budgetUsd: number | undefined;
+      if (rawBudget) {
+        budgetUsd = Number(rawBudget);
+        if (!Number.isFinite(budgetUsd) || budgetUsd <= 0) {
+          throw new Error('Budget guard (USD) must be a positive number.');
+        }
+      }
+      setResult(await api('/ask', {json: {
+        query,
+        k: 6,
+        depth: linkupDepth,
+        output_type: linkupOutput,
+        official_only: linkupOfficialOnly,
+        ground_query: linkupGround,
+        verify_authorities: linkupVerify,
+        ...(budgetUsd !== undefined ? {budget_usd: budgetUsd} : {}),
+        linkup_query: linkupOverride.trim() || undefined,
+        linkup_api_key: linkupApiKey.trim() || undefined,
+      }}));
     });
+  }
+
+  async function sendLinkupOperation() {
+    await withBusy(async () => {
+      let body: unknown;
+      if (apiBody.trim()) {
+        try {
+          body = JSON.parse(apiBody);
+        } catch {
+          throw new Error('Le corps JSON de Linkup est invalide.');
+        }
+      }
+      let query: unknown;
+      if (apiQuery.trim()) {
+        try {
+          query = JSON.parse(apiQuery);
+        } catch {
+          throw new Error('Les query params JSON de Linkup sont invalides.');
+        }
+      }
+      setApiResult(await api('/linkup/call', {json: {
+        op: apiOp,
+        id: apiId.trim() || undefined,
+        body,
+        query,
+        linkup_api_key: linkupApiKey.trim() || undefined,
+      }}));
+    });
+  }
+
+  function selectLinkupOperation(next: string) {
+    setApiOp(next);
+    setApiId('');
+    setApiQuery('');
+    setApiBody(LINKUP_DEFAULTS[next] === undefined ? '' : JSON.stringify(LINKUP_DEFAULTS[next], null, 2));
   }
 
   async function uploadFiles() {
@@ -160,6 +244,7 @@ function AppInner() {
   }
 
   const ix = status?.corpus?.index;
+  const hasCorpus = (status?.corpus?.docs?.length ?? 0) > 0;
   const live = !status?.mock_linkup;
 
   return (
@@ -213,6 +298,19 @@ function AppInner() {
                   <Button label="Build index" variant="secondary" onClick={buildIndex} isDisabled={busy || !status?.unlocked || !status?.corpus?.docs?.length} />
                 </HStack>
                 {!ix && <EmptyState title="No index yet" description="Load the sample dossier or build an index to start asking questions." />}
+              </VStack>
+            </Section>
+            <Section title="Linkup settings">
+              <VStack gap={3}>
+                <TextInput value={linkupApiKey} onChange={(v: string) => setLinkupApiKey(v)} type="password" label="Linkup API key (optional)" placeholder="Uses LINKUP_API_KEY from .env when empty" />
+                <label>Search depth <select value={linkupDepth} onChange={(e) => setLinkupDepth(e.target.value)}><option value="flash">flash</option><option value="fast">fast</option><option value="standard">standard</option><option value="deep">deep</option></select></label>
+                <label>Output type <select value={linkupOutput} onChange={(e) => setLinkupOutput(e.target.value)}><option value="sourcedAnswer">sourcedAnswer</option><option value="searchResults">searchResults</option><option value="structured">structured</option></select></label>
+                <label><input type="checkbox" checked={linkupOfficialOnly} onChange={(e) => setLinkupOfficialOnly(e.target.checked)} /> Restrict to official legal domains</label>
+                <label><input type="checkbox" checked={linkupGround} onChange={(e) => setLinkupGround(e.target.checked)} /> Ground with local public references</label>
+                <label><input type="checkbox" checked={linkupVerify} onChange={(e) => setLinkupVerify(e.target.checked)} /> Verify local authorities through Linkup</label>
+                <TextInput value={linkupBudget} onChange={(v: string) => setLinkupBudget(v)} label="Budget guard (USD)" />
+                <TextArea value={linkupOverride} onChange={(v: string) => setLinkupOverride(v)} label="Public Linkup query override (optional)" rows={2} />
+                <Text>La clé saisie reste en mémoire dans cette page et n’est jamais enregistrée. Si elle est vide, le serveur utilise `LINKUP_API_KEY`.</Text>
               </VStack>
             </Section>
             {result?.local && (
@@ -278,9 +376,10 @@ function AppInner() {
         )}
 
         {tab === 'search' && (
-          <Section title="Corpus search" aside={ix ? <Badge label="indexed" variant="success" /> : <Badge label="not indexed" variant="warning" />}>
-            {ix ? (
+          <Section title="Corpus search" aside={ix ? <Badge label="indexed" variant="success" /> : hasCorpus ? <Badge label="lexical fallback" variant="warning" /> : <Badge label="not indexed" variant="warning" />}>
+            {ix || hasCorpus ? (
               <VStack gap={2}>
+                {!ix && <Text>Persisted corpus ready: lexical search works now. Build index for semantic ranking, citations and answers.</Text>}
                 <TextInput value={query} onChange={(v: string) => setQuery(v)} label="Query" />
                 <Button label="Search" variant="primary" onClick={async () => withBusy(async () => setResult(await api('/search', {json: {query, k: 6, mode: 'hybrid'}})))} isDisabled={busy} />
                 {result?.results && (
@@ -328,7 +427,8 @@ function AppInner() {
           <Section title="Citation check">
             <VStack gap={2}>
               <TextInput value={query} onChange={(v: string) => setQuery(v)} label="Legal citation" />
-              <Button label="Verify" variant="primary" onClick={async () => withBusy(async () => setResult(await api('/cite', {json: {text: query}})))} isDisabled={busy} />
+              <TextInput value={linkupApiKey} onChange={(v: string) => setLinkupApiKey(v)} type="password" label="Linkup API key (optional)" placeholder="Uses LINKUP_API_KEY from .env when empty" />
+              <Button label="Verify" variant="primary" onClick={async () => withBusy(async () => setResult(await api('/cite', {json: {text: query, linkup_api_key: linkupApiKey.trim() || undefined}})))} isDisabled={busy} />
               {result && <CodeBlock code={JSON.stringify(result, null, 2)} language="json" />}
             </VStack>
           </Section>
@@ -339,6 +439,18 @@ function AppInner() {
             <Section title="Retrieval evaluation">
               <Button label="Run search eval" variant="secondary" onClick={async () => withBusy(async () => setResult(await api('/search/eval', {method: 'GET'})))} isDisabled={busy} />
               {result?.rows && <CodeBlock code={JSON.stringify(result.rows, null, 2)} language="json" />}
+            </Section>
+            <Section title="Linkup API explorer">
+              <VStack gap={3}>
+                <Text>Accès aux opérations publiques disponibles : Search, Fetch, Research, Tasks, Extract, Rewind, Responses et Credits. Le corps est envoyé après validation locale et contrôle d’egress.</Text>
+                <TextInput value={linkupApiKey} onChange={(v: string) => setLinkupApiKey(v)} type="password" label="Linkup API key (optional)" placeholder="Uses LINKUP_API_KEY from .env when empty" />
+                <label>Operation <select value={apiOp} onChange={(e) => selectLinkupOperation(e.target.value)}>{LINKUP_OPS.map((op) => <option key={op} value={op}>{op}</option>)}</select></label>
+                {apiOp.endsWith('_get') && <TextInput value={apiId} onChange={(v: string) => setApiId(v)} label="Operation id" placeholder="research-... / task-... / extract-..." />}
+                <TextArea value={apiBody} onChange={(v: string) => setApiBody(v)} label="JSON body (empty for GET/list/credits)" rows={10} />
+                {(apiOp.endsWith('_list') || apiOp === 'tasks_list') && <TextArea value={apiQuery} onChange={(v: string) => setApiQuery(v)} label="JSON query params (optional)" placeholder={'{"page":1,"pageSize":10,"status":["pending","processing"]}'} rows={3} />}
+                <Button label={busy ? 'Calling…' : 'Call Linkup'} variant="primary" onClick={sendLinkupOperation} isDisabled={busy || (apiOp.endsWith('_get') && !apiId.trim())} />
+                {apiResult && <CodeBlock code={JSON.stringify(apiResult, null, 2)} language="json" title="Linkup response" />}
+              </VStack>
             </Section>
             <Section title="System status">
               <MetadataList columns="multi">

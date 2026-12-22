@@ -991,7 +991,8 @@ function renderSearchStatus(s) {
   for (const d of c.docs) ul.append(h("li", {}, h("span", {}, h("span", { class: "mono note" }, d.id + " "), d.source), h("span", { class: "note" }, d.chars + " chars")));
   if (!c.docs.length) ul.append(h("li", { class: "note" }, "The corpus is empty. Load the sample corpus, or pseudonymize files in the Dossier tab."));
   const ix = c.index;
-  $("#s-msg").textContent = ix ? `Index: ${ix.chunks} chunks over ${ix.docs} document(s), built in ${fmtMs(ix.build_ms)}` + (ix.dense ? "" : " · NO embeddings: lexical search only (" + (ix.dense_error || "unknown reason") + ")") + (ix.stale ? " · STALE: the corpus changed, rebuild" : "") : "No index yet.";
+  const restore = c.startup_restore || s.index_restore;
+  $("#s-msg").textContent = ix ? `Index: ${ix.chunks} chunks over ${ix.docs} document(s), built in ${fmtMs(ix.build_ms)}` + (ix.dense ? "" : " · NO embeddings: lexical search only (" + (ix.dense_error || "unknown reason") + ")") + (ix.stale ? " · STALE: the corpus changed, rebuild" : "") : (c.docs.length ? "No in-memory index: durable FTS5 lexical fallback is active. Build index for semantic ranking and citations." + (restore && restore.diagnostic ? " (" + restore.diagnostic + ")" : "") : "No index yet.");
   $("#s-build").disabled = !s.unlocked || !c.docs.length || sstate.busy;
   $("#s-sample").disabled = !s.unlocked || sstate.busy;
   $("#s-clear").disabled = !s.unlocked || !c.docs.length;
@@ -1008,7 +1009,7 @@ async function buildIndex() {
   try {
     const { id } = await api("/index", { json: {} });
     const j = await pollJob(id, j => { $("#s-msg").textContent = `Embedding ${j.done}/${j.total} chunks…`; bar.style.width = (j.total ? Math.max(2, (j.done / j.total) * 100) : 2) + "%"; });
-    if (j.status === "failed") throw new Error(j.error || "indexing failed");
+    if (j.status !== "done") throw new Error(j.error || "indexing failed");
     ok = true;
   } catch (e) { showError(e.message); }
   sstate.busy = false; wrap.classList.add("hidden");
@@ -1166,7 +1167,10 @@ const OPS = {
   research_get: null, research_list: null,
   tasks: [{ type: "search", input: { q: "article 1240 du Code civil", depth: "flash", outputType: "searchResults" } }, { type: "fetch", input: { url: "https://www.legifrance.gouv.fr/" } }],
   task_get: null, tasks_list: null,
-  extract: { q: "decisions citing article 1240", url: "https://www.courdecassation.fr/" }, extract_get: null, extract_list: null, credits: null,
+  extract: { q: "decisions citing article 1240", url: "https://www.courdecassation.fr/" }, extract_get: null, extract_list: null,
+  rewind_search: { q: "article 1240 du Code civil", asOf: "2024-01-01", maxResults: 10 },
+  rewind_fetch: { url: "https://www.legifrance.gouv.fr/", asOf: "2024-01-01" },
+  responses: { model: "linkup-search", input: "What does article 1240 of the Civil Code provide?" }, credits: null,
 };
 for (const op of Object.keys(OPS)) $("#e-op").append(h("option", { value: op }, op));
 function syncOp() { const t = OPS[$("#e-op").value]; $("#e-body").value = t ? JSON.stringify(t, null, 2) : ""; $("#e-id").classList.toggle("hidden", !$("#e-op").value.endsWith("_get")); }
