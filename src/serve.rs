@@ -166,6 +166,7 @@ impl App {
     }
 }
 
+#[derive(Debug)]
 struct ApiError(StatusCode, String);
 
 impl IntoResponse for ApiError {
@@ -1736,6 +1737,16 @@ fn default_true() -> bool {
 /// Per-request budget guard for the coupled RAG + Linkup call (one search plus optional checks).
 const ASK_DEFAULT_BUDGET_USD: f64 = 0.50;
 
+/// Use the default only when the caller omits `budget_usd`; an explicit invalid
+/// value is refused rather than silently replaced.
+fn ask_budget(value: Option<f64>) -> Result<f64, ApiError> {
+    match value {
+        Some(b) if b.is_finite() && b > 0.0 => Ok(b),
+        Some(_) => Err(bad("budget_usd must be a finite number greater than 0")),
+        None => Ok(ASK_DEFAULT_BUDGET_USD),
+    }
+}
+
 /// Replace vault tokens with spaces so a pseudonymized question can become a public query.
 fn strip_vault_tokens(text: &str) -> String {
     let re = regex::Regex::new(r"\[[A-Z][A-Z0-9_]*?_\d+\]").expect("token regex");
@@ -1856,6 +1867,7 @@ async fn ask_combined(State(app): State<Shared>, Json(body): Json<AskBody>) -> A
             "outputType: searchResults | sourcedAnswer | structured",
         ));
     }
+    let budget = ask_budget(body.budget_usd)?;
     let vault = Vault::open_existing(&app.vault_path, &pass)?;
     let (index, stale) = built_index(&app).await?;
 
@@ -1909,11 +1921,6 @@ async fn ask_combined(State(app): State<Shared>, Json(body): Json<AskBody>) -> A
         explicit.to_string()
     };
     let linkup_query = build_linkup_query(&base, &authority_text, body.ground_query);
-    let budget = body
-        .budget_usd
-        .filter(|b| b.is_finite() && *b > 0.0)
-        .unwrap_or(ASK_DEFAULT_BUDGET_USD);
-
     let linkup_view = if linkup_query.trim().is_empty() {
         json!({
             "ok": false, "skipped": true, "egress_blocked": true,
@@ -2460,5 +2467,47 @@ mod tests {
             revealed["results"][0]["segments"][0]["text"],
             "Jean Dupont a signé le contrat de rupture brutale"
         );
+    }
+
+    fn ask_body(budget_usd: Option<f64>) -> AskBody {
+        AskBody {
+            query: "article 1240 du Code civil".into(),
+            k: 6,
+            mode: Mode::Hybrid,
+            depth: "standard".into(),
+            output_type: "sourcedAnswer".into(),
+            official_only: false,
+            ground_query: true,
+            verify_authorities: false,
+            reveal: false,
+            max_results: None,
+            budget_usd,
+            linkup_query: None,
+            linkup_api_key: None,
+        }
+    }
+
+    #[test]
+    fn ask_budget_rejects_explicit_invalid_values_and_defaults_when_absent() {
+        assert_eq!(ask_budget(None).unwrap(), ASK_DEFAULT_BUDGET_USD);
+        assert_eq!(ask_budget(Some(0.25)).unwrap(), 0.25);
+        for invalid in [0.0, -0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let error = ask_budget(Some(invalid)).unwrap_err();
+            assert_eq!(error.0, StatusCode::BAD_REQUEST);
+            assert!(error.1.contains("budget_usd"), "{}", error.1);
+        }
+    }
+
+    #[tokio::test]
+    async fn ask_rejects_explicit_invalid_budget_before_opening_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = test_doc("[PERSON_1] contrat");
+        let store = test_store(dir.path(), &doc);
+        let app = test_app(store, vec![doc]);
+        let error = ask_combined(axum::extract::State(app), Json(ask_body(Some(0.0))))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+        assert!(error.1.contains("budget_usd"), "{}", error.1);
     }
 }

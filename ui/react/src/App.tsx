@@ -169,6 +169,14 @@ function AppInner() {
 
   async function ask() {
     await withBusy(async () => {
+      const rawBudget = linkupBudget.trim();
+      let budgetUsd: number | undefined;
+      if (rawBudget) {
+        budgetUsd = Number(rawBudget);
+        if (!Number.isFinite(budgetUsd) || budgetUsd <= 0) {
+          throw new Error('Budget guard (USD) must be a positive number.');
+        }
+      }
       setResult(await api('/ask', {json: {
         query,
         k: 6,
@@ -177,7 +185,7 @@ function AppInner() {
         official_only: linkupOfficialOnly,
         ground_query: linkupGround,
         verify_authorities: linkupVerify,
-        budget_usd: Number(linkupBudget) || 0.5,
+        ...(budgetUsd !== undefined ? {budget_usd: budgetUsd} : {}),
         linkup_query: linkupOverride.trim() || undefined,
         linkup_api_key: linkupApiKey.trim() || undefined,
       }}));

@@ -387,8 +387,10 @@ pub fn default_embed_model_dir() -> std::path::PathBuf {
 pub struct CandleEngine {
     dir: std::path::PathBuf,
     state: Mutex<Option<CandleModel>>,
-    /// Fingerprint of the artifact set, computed once: `info()` runs on every
-    /// status and search request and must not re-read the model files.
+    /// Fingerprint of a complete artifact set, cached once ready: `info()` runs
+    /// on every status and search request and must not re-read the model files.
+    /// Incomplete directories stay uncached so a download in progress cannot
+    /// freeze a stale vector key.
     fingerprint: std::sync::OnceLock<String>,
 }
 
@@ -612,7 +614,9 @@ impl Embedder {
                 if let Some(cached) = engine.fingerprint.get() {
                     return cached.clone();
                 }
-                let fingerprint = candle_fingerprint(&engine.dir);
+                let Some(fingerprint) = candle_fingerprint(&engine.dir) else {
+                    return "candle:incomplete".into();
+                };
                 let _ = engine.fingerprint.set(fingerprint.clone());
                 fingerprint
             }
@@ -685,13 +689,14 @@ impl Embedder {
     }
 }
 
-/// Fingerprint of a local embedding artifact directory.
+/// Fingerprint of a complete local embedding artifact directory, or `None` while
+/// any required artifact is missing or empty (for example during `install.sh`).
 ///
 /// Small text artifacts are hashed by content; the ~1.1 GB weights file is
-/// identified by canonical path, byte length and modification time so this stays
-/// cheap enough to run on every status request.
+/// identified by canonical path, byte length and modification time so a complete
+/// directory can be fingerprinted cheaply and cached for the lifetime of the process.
 #[cfg(feature = "embeddings")]
-fn candle_fingerprint(dir: &std::path::Path) -> String {
+fn candle_fingerprint(dir: &std::path::Path) -> Option<String> {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(b"candle\0");
@@ -700,32 +705,35 @@ fn candle_fingerprint(dir: &std::path::Path) -> String {
     h.update(b"\0");
     for name in ["config.json", "tokenizer.json", "model.safetensors"] {
         let path = dir.join(name);
-        match std::fs::metadata(&path) {
-            Ok(meta) => {
-                h.update(name.as_bytes());
-                h.update(b":len=");
-                h.update(meta.len().to_string().as_bytes());
-                if let Ok(modified) = meta.modified() {
-                    h.update(b":mtime=");
-                    h.update(
-                        format!(
-                            "{:?}",
-                            modified
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                        )
-                        .as_bytes(),
-                    );
-                }
-                if name != "model.safetensors" {
-                    std::fs::read(&path).map(|bytes| h.update(&bytes)).ok();
-                }
+        let meta = std::fs::metadata(&path).ok()?;
+        if meta.len() == 0 {
+            return None;
+        }
+        h.update(name.as_bytes());
+        h.update(b":len=");
+        h.update(meta.len().to_string().as_bytes());
+        if let Ok(modified) = meta.modified() {
+            h.update(b":mtime=");
+            h.update(
+                format!(
+                    "{:?}",
+                    modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                )
+                .as_bytes(),
+            );
+        }
+        if name != "model.safetensors" {
+            let bytes = std::fs::read(&path).ok()?;
+            if bytes.is_empty() {
+                return None;
             }
-            Err(_) => h.update(b"missing"),
+            h.update(&bytes);
         }
         h.update(b"\0");
     }
-    format!("candle:{:x}", h.finalize())
+    Some(format!("candle:{:x}", h.finalize()))
 }
 
 fn l2(mut v: Vec<f32>) -> Vec<f32> {
@@ -1611,6 +1619,34 @@ mod tests {
         assert_eq!(a.fingerprint(), same.fingerprint());
         assert_eq!(a.info().fingerprint, a.fingerprint());
         assert_ne!(Embedder::hashing().fingerprint(), a.fingerprint());
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn candle_fingerprint_is_cached_only_once_all_artifacts_are_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Arc::new(CandleEngine::new(dir.path().to_path_buf()));
+        let embedder = Embedder::Candle {
+            engine: engine.clone(),
+        };
+
+        let incomplete = embedder.fingerprint();
+        assert!(incomplete.starts_with("candle:incomplete"), "{incomplete}");
+        assert!(engine.fingerprint.get().is_none());
+
+        std::fs::write(dir.path().join("config.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("tokenizer.json"), "{}").unwrap();
+        assert_eq!(embedder.fingerprint(), incomplete);
+        assert!(engine.fingerprint.get().is_none());
+
+        std::fs::write(dir.path().join("model.safetensors"), b"synthetic-weights").unwrap();
+        let complete = embedder.fingerprint();
+        assert!(complete.starts_with("candle:"));
+        assert_ne!(complete, incomplete);
+        assert_eq!(
+            engine.fingerprint.get().map(String::as_str),
+            Some(complete.as_str())
+        );
     }
 
     #[tokio::test]

@@ -1007,7 +1007,7 @@ impl Client {
             })?;
         let status = response.status().as_u16();
         let text = response.text().await.map_err(|e| LinkupError {
-            status: None,
+            status: Some(status),
             code: "NETWORK".into(),
             message: e.without_url().to_string(),
             details: vec![],
@@ -1350,6 +1350,35 @@ mod tests {
         assert_eq!(
             err.code, "CLIENT_VALIDATION",
             "path parameters are validated"
+        );
+    }
+
+    #[tokio::test]
+    async fn extract_download_body_failure_keeps_http_status() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut buf).await;
+            // Announce a body, then close before sending it so reading the body fails.
+            let _ = tokio::io::AsyncWriteExt::write_all(
+                &mut socket,
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 40\r\nConnection: close\r\n\r\nshort",
+            )
+            .await;
+            drop(socket);
+        });
+        let c = Client::new("k", None).unwrap();
+        let err = c
+            .download_extract_rows(&format!("http://{addr}/rows"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "NETWORK");
+        assert_eq!(
+            err.status,
+            Some(503),
+            "HTTP status survives a body-read error"
         );
     }
 }
