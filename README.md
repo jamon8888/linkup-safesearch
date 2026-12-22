@@ -25,6 +25,40 @@ out/doc-001.md …  +  manifest.json        ──►  safe to hand to an LLM / 
         find / forget ──► vault lookups and right-to-erasure
 ```
 
+## Architecture
+
+```mermaid
+flowchart TB
+  UI["Browser: React UI (Astryx), 127.0.0.1 only"] -->|"/api + per-run token header"| API
+  subgraph srv["linkup-safesearch server (axum, local only)"]
+    API["/api · Host check · CSP connect-src self · budget + egress guards"]
+    API --> ING["ingest: xberg extract (100+ formats) → detect + redact"]
+    ING -->|"sanitized text only"| DB[("SQLite corpus<br/>vault.xpii.sqlite<br/>documents + FTS5 + chunk vectors")]
+    ING -->|"originals"| VLT[("vault.xpii<br/>AES-256-GCM token map<br/>saved before any output")]
+    DB -->|"startup restore or Build index"| IDX["search index: BM25 + dense e5-base<br/>hybrid RRF, extractive verbatim citations"]
+    VLT -->|"pseudonymize queries, rehydrate display"| IDX
+    IDX --> LC["Linkup client: egress guard, budget guard,<br/>official-domain filter, cost estimates"]
+    IDX --> LLM["optional NVIDIA synthesis<br/>sanitized passages, quote-verified claims"]
+  end
+  LC -->|"clean public question + public authorities"| LINK["api.linkup.so/v1<br/>search · fetch · research · tasks<br/>extract · rewind · responses · credits"]
+  LINK -->|"sources, verified citations"| IDX
+```
+
+The same flow without the diagram syntax, as a data path:
+
+```text
+dossier files ─► xberg extract ─► detect + redact ─► vault (encrypted, saved first)
+                      │
+                      ▼  sanitized text only
+              SQLite corpus (documents + FTS5 + vectors)
+                      │  restore / build
+                      ▼
+              BM25 + dense index ─► extractive answers, citations
+                      │  pseudonymized question + public authorities
+                      ▼
+              Linkup client (guards) ─► api.linkup.so ─► sources ─► verified quotes
+```
+
 ## Quick start (real browser demo)
 
 ```bash
@@ -169,6 +203,21 @@ and Fetch fields not needed by the combined legal workflow. List endpoints accep
 parameters for pagination, filters and sorting; Extract's completed `resultUrl` can be downloaded
 as newline-delimited JSON through the client.
 
+### New in v0.2.10
+
+- **List query parameters**: pagination, filters and sorting on `/research`, `/tasks`, `/extract`
+  list endpoints, including repeated array parameters, forwarded from the API explorer.
+- **Extract**: closed-beta `403` parity, completed `resultUrl` downloaded as newline-delimited JSON,
+  and a body-read failure keeps the HTTP status it was given. The offline mock rejects Extract batch
+  tasks before charging, matching the direct endpoint.
+- **Rewind and Responses**: `POST /rewind/search` and `POST /rewind/fetch` with `asOf` revisions,
+  and the OpenAI-compatible `POST /responses` proxy.
+- **Cost control**: per-call estimates from the published price table, a budget guard that refuses
+  before any network I/O, an invalid `budget_usd` rejected instead of silently defaulted, and URL
+  parsing before cost reservation so a bad base URL is never counted as spent.
+- **Wider egress guard**: object keys, numbers and booleans are checked alongside string leaves, on
+  bodies and on query parameters alike.
+
 ### Guardrails and cost control
 
 - **Official-domain restriction** (`include_domains`) defaults to `legifrance.gouv.fr`,
@@ -191,6 +240,7 @@ as newline-delimited JSON through the client.
 | **Detection layers** | xberg deterministic regex, French identifier patterns, known parties, GLiNER2 | `gliner2` | per-entity layer attribution; ML-only entities flagged for review |
 | **ML detector** | `fastino/gliner2-privacy-filter-PII-multi` via Candle, 42 labels | `gliner2` | names/ids nobody listed; results fed back as xberg external findings |
 | **Embeddings / search** | `multilingual-e5-base` (XLM-Roberta, 768 d) via Candle, E5 `query: `/`passage: ` prefixes | `embeddings` | real dense vectors on CPU, 100+ languages, hybrid RRF with BM25 |
+| **Durable corpus** | SQLite next to the vault: sanitized documents, FTS5 lexical index, little-endian `f32` chunk vectors keyed by embedder fingerprint | always | restart-safe corpus and vectors with content-hash, chunk-identity and dimension validation; FTS5 fallback when no index is built |
 | **Vault / erasure** | AES-256-GCM + scrypt, tombstones, stable token numbers | always | encrypted token↔original map, saved before any output; erasure never reuses a token |
 | **Citation** | regex extract + official-domain verification via Linkup | always | verified / unverifiable / not_found against qualifying sources |
 | **Web research** | Linkup client (`/search`, `/fetch`, `/research`, `/tasks`, `/extract`, `/rewind`, `/responses`, `/credits`) | always | egress guard, budget guard, official-domain filter, typed validation |
@@ -293,12 +343,26 @@ The local server keeps the sanitized corpus in a SQLite database next to the vau
 pseudonymized text; file names are replaced by opaque `[DOC_…]` source tokens, and repeated ingestion of the same
 sanitized document is idempotent. The encrypted vault remains the only place where originals are stored.
 
-The database also stores little-endian `f32` chunk vectors keyed by a stable embedder configuration fingerprint,
-dimension and a SHA-256 hash of the sanitized document text. After **Build index**, a restart reloads matching persisted vectors into the BM25 and dense
-search index without re-running inference, so lexical, hybrid and semantic queries, extractive citations and optional
-LLM synthesis keep working. Document content hashes, chunk identities and dimensions are verified on load; stale or
-incompatible vectors are rejected and the Search tab falls back to the durable SQLite FTS5 index until **Build index**
-is run again. This still does not claim ANN or `sqlite-vec` search.
+**SQLite vector search.** The database also stores little-endian `f32` chunk vectors in
+`corpus_chunk_vectors`, keyed by a stable embedder configuration fingerprint (not the display model
+name), the dimension and a SHA-256 hash of the sanitized document text:
+
+- **Durable key**: the fingerprint covers the concept lexicon contents and, for Candle, the local
+  model artifact identity, so vectors from a different coordinate system are never accepted. It is
+  cached once per process and only cached while the artifact set is complete.
+- **Startup restore**: after **Build index**, a restart reloads matching vectors into the BM25 and
+  dense index without re-running inference, so lexical, hybrid and semantic queries, extractive
+  citations and optional LLM synthesis keep working across restarts.
+- **Integrity on load**: document content hashes, chunk identities, dimensions and finiteness are
+  verified per load, each distinct document validated once. Stale, incomplete or incompatible
+  vectors are rejected and the Search tab falls back to the durable FTS5 index until **Build index**
+  runs again; the status endpoint reports the restore state and diagnostic.
+- **One build at a time**: corpus clearing and index building hold the same lock, and a build whose
+  corpus generation changed while queued is discarded instead of publishing a stale index.
+- **Rebuild-safe**: a build replaces the stored vectors for its model, so old chunk identities from
+  a previous chunking never survive to break restoration.
+- **Honest limits**: this is not an ANN index and does not use `sqlite-vec`; retrieval is the
+  in-memory BM25/dense index over restored vectors, with FTS5 as the durable lexical fallback.
 
 ## Design decisions (each one fixes something that bites in practice)
 
@@ -318,7 +382,7 @@ is run again. This still does not claim ANN or `sqlite-vec` search.
 
 ## What was verified, and what was not
 
-Verified in the build sandbox (`cargo test`: 70+ tests, `cargo clippy` clean; release build through
+Verified in the build sandbox (`cargo test`: 100+ tests, `cargo clippy` clean; release build through
 `install.sh`; the server driven in headless Chrome):
 
 - extraction of txt, html, csv, docx, **xlsx** and **text PDF** (uploaded together through the page);
@@ -328,7 +392,10 @@ Verified in the build sandbox (`cargo test`: 70+ tests, `cargo clippy` clean; re
 - lossless rehydration, encrypted vault, erasure with tombstones, citation extraction, egress guard (also on the API explorer
   and on experiment questions), host/token checks on the local server (no token or wrong Host: 403);
 - the whole Linkup client (all endpoints, validation, error envelope, retry rules, budget guard, throttle), the
-  experiment harness and the UI, **against the offline mock**.
+  experiment harness and the UI, **against the offline mock**;
+- the SQLite corpus and vector persistence: idempotent upserts, restart reload, content-hash and
+  dimension validation on load, stale-vector rejection, clear/build serialization, and the durable
+  FTS5 lexical fallback with `reveal` applied to its snippets.
 
 **Not verified:**
 
