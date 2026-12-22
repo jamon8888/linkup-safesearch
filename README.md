@@ -293,11 +293,12 @@ The local server keeps the sanitized corpus in a SQLite database next to the vau
 pseudonymized text; file names are replaced by opaque `[DOC_…]` source tokens, and repeated ingestion of the same
 sanitized document is idempotent. The encrypted vault remains the only place where originals are stored.
 
-The database also has a compatible table for little-endian `f32` chunk vectors keyed by model and dimension.
-The Search tab now falls back to this durable FTS5 index when no in-memory index has been built, so lexical/hybrid
-queries keep working after a restart. **Build index** remains necessary for semantic ranking, extractive citations
-and optional LLM synthesis. This tranche still does not claim ANN or `sqlite-vec` search; dense vectors are persisted
-after a successful local build so a later adapter can load them without changing the storage contract.
+The database also stores little-endian `f32` chunk vectors keyed by model, dimension and a SHA-256 hash of the
+sanitized document text. After **Build index**, a restart reloads matching persisted vectors into the BM25 and dense
+search index without re-running inference, so lexical, hybrid and semantic queries, extractive citations and optional
+LLM synthesis keep working. Document content hashes, chunk identities and dimensions are verified on load; stale or
+incompatible vectors are rejected and the Search tab falls back to the durable SQLite FTS5 index until **Build index**
+is run again. This still does not claim ANN or `sqlite-vec` search.
 
 ## Design decisions (each one fixes something that bites in practice)
 

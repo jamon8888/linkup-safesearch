@@ -734,6 +734,12 @@ const RRF_K: f32 = 60.0;
 const POOL: usize = 50;
 
 impl Index {
+    fn chunk_id(&self, chunk_index: usize) -> String {
+        let chunk = &self.chunks[chunk_index];
+        let doc_id = &self.docs[chunk.doc].id;
+        format!("{doc_id}:{}-{}", chunk.start, chunk.end)
+    }
+
     pub fn chunk_text(&self, chunk: usize) -> &str {
         let c = &self.chunks[chunk];
         &self.docs[c.doc].text[c.start..c.end]
@@ -758,8 +764,7 @@ impl Index {
                 .map(|(chunk_index, vector)| {
                     let chunk = &self.chunks[chunk_index];
                     let doc_id = self.docs[chunk.doc].id.clone();
-                    let chunk_id = format!("{doc_id}:{}-{}", chunk.start, chunk.end);
-                    (chunk_id, doc_id, vector.clone())
+                    (self.chunk_id(chunk_index), doc_id, vector.clone())
                 })
                 .collect()
         })
@@ -806,6 +811,101 @@ impl Index {
             bm25,
             dense,
             dense_error,
+            embedder,
+        })
+    }
+
+    /// Rebuild the searchable index around passage vectors that were already persisted.
+    ///
+    /// Chunking and BM25 construction are deterministic and happen locally. This method never
+    /// calls [`Embedder::embed`]; the supplied vectors are installed in chunk order after their
+    /// stable identities and dimensions have been checked. The tuple contract does not carry a
+    /// content hash, so content-hash validation belongs to the storage adapter that loads the
+    /// tuples. Document identity and chunk identity are still validated against the supplied
+    /// sanitized documents and the current chunking parameters.
+    pub fn from_persisted_vectors(
+        docs: Vec<CorpusDoc>,
+        embedder: Arc<Embedder>,
+        chunk_chars: usize,
+        vectors: Vec<(String, Vec<f32>)>,
+    ) -> Result<Self> {
+        let mut doc_ids = HashSet::with_capacity(docs.len());
+        for doc in &docs {
+            if doc.id.is_empty() {
+                bail!("cannot restore vectors for a document with an empty id");
+            }
+            if !doc_ids.insert(&doc.id) {
+                bail!("cannot restore vectors: duplicate document id {:?}", doc.id);
+            }
+        }
+
+        let mut chunks = Vec::new();
+        for (i, doc) in docs.iter().enumerate() {
+            chunks.extend(chunk_document(i, &doc.text, chunk_chars));
+        }
+        if vectors.len() != chunks.len() {
+            bail!(
+                "persisted vector coverage mismatch: got {} vectors for {} chunks",
+                vectors.len(),
+                chunks.len()
+            );
+        }
+
+        let expected_dims = embedder.info().dims;
+        let mut expected = HashMap::with_capacity(chunks.len());
+        for (chunk_index, chunk) in chunks.iter().enumerate() {
+            let doc_id = &docs[chunk.doc].id;
+            let chunk_id = format!("{doc_id}:{}-{}", chunk.start, chunk.end);
+            if expected.insert(chunk_id.clone(), chunk_index).is_some() {
+                bail!("cannot restore vectors: duplicate generated chunk id {chunk_id}");
+            }
+        }
+
+        let mut dense = vec![Vec::new(); chunks.len()];
+        let mut seen = HashSet::with_capacity(vectors.len());
+        for (chunk_id, vector) in vectors {
+            let Some(&chunk_index) = expected.get(&chunk_id) else {
+                bail!("persisted vector references unknown chunk id {chunk_id:?}");
+            };
+            if !seen.insert(chunk_id.clone()) {
+                bail!("persisted vectors contain duplicate chunk id {chunk_id:?}");
+            }
+            if vector.len() != expected_dims {
+                bail!(
+                    "persisted vector for chunk {chunk_id:?} has dimension {}, expected {expected_dims}",
+                    vector.len()
+                );
+            }
+            if vector.iter().any(|value| !value.is_finite()) {
+                bail!("persisted vector for chunk {chunk_id:?} contains a non-finite value");
+            }
+            dense[chunk_index] = vector;
+        }
+        if seen.len() != expected.len() {
+            let missing = expected
+                .keys()
+                .filter(|chunk_id| !seen.contains(*chunk_id))
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>();
+            bail!(
+                "persisted vector coverage is incomplete: missing {} chunk(s), including {missing:?}",
+                expected.len() - seen.len()
+            );
+        }
+
+        let chunk_terms: Vec<Vec<String>> = chunks
+            .iter()
+            .map(|chunk| terms(&docs[chunk.doc].text[chunk.start..chunk.end]))
+            .collect();
+        let bm25 = Bm25::build(&chunk_terms);
+        Ok(Self {
+            docs,
+            chunks,
+            chunk_terms,
+            bm25,
+            dense: (!dense.is_empty()).then_some(dense),
+            dense_error: None,
             embedder,
         })
     }
@@ -1479,6 +1579,119 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn restores_chunks_bm25_and_dense_vectors_without_reembedding() {
+        let original = quick_index(corpus(), Embedder::hashing()).await.unwrap();
+        let persisted = original
+            .dense_vectors()
+            .unwrap()
+            .into_iter()
+            .map(|(chunk_id, _, values)| (chunk_id, values))
+            .collect();
+
+        let restored =
+            Index::from_persisted_vectors(corpus(), Arc::new(Embedder::hashing()), 800, persisted)
+                .unwrap();
+
+        assert!(restored.has_dense());
+        assert_eq!(restored.chunks.len(), original.chunks.len());
+        assert_eq!(restored.chunk_terms, original.chunk_terms);
+        let hits = restored
+            .search("rupture brutale", 3, Mode::Semantic)
+            .await
+            .unwrap();
+        assert_eq!(hits[0].doc_id, "D1");
+        assert!(hits[0].semantic_rank.is_some());
+    }
+
+    #[test]
+    fn persisted_vector_restore_rejects_incomplete_and_mismatched_data() {
+        let docs = vec![CorpusDoc {
+            id: "D1".into(),
+            source: "memo.md".into(),
+            text: "A sanitized sentence about a contract.".into(),
+        }];
+        let chunk = chunk_document(0, &docs[0].text, 800)[0].clone();
+        let chunk_id = format!("D1:{}-{}", chunk.start, chunk.end);
+
+        let err =
+            Index::from_persisted_vectors(docs.clone(), Arc::new(Embedder::hashing()), 800, vec![])
+                .err()
+                .unwrap();
+        assert!(err.to_string().contains("coverage mismatch"));
+
+        let err = Index::from_persisted_vectors(
+            docs.clone(),
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![("D1:0-999".into(), vec![0.0; 1024])],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("unknown chunk id"));
+
+        let err = Index::from_persisted_vectors(
+            docs.clone(),
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![(chunk_id.clone(), vec![0.0; 1])],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("expected 1024"));
+
+        let two_docs = vec![
+            docs[0].clone(),
+            CorpusDoc {
+                id: "D2".into(),
+                source: "b.md".into(),
+                text: "A second sanitized sentence about a contract.".into(),
+            },
+        ];
+        let err = Index::from_persisted_vectors(
+            two_docs,
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![
+                (chunk_id.clone(), vec![0.0; 1024]),
+                (chunk_id.clone(), vec![0.0; 1024]),
+            ],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("duplicate chunk id"));
+
+        let err = Index::from_persisted_vectors(
+            docs,
+            Arc::new(Embedder::hashing()),
+            800,
+            vec![(chunk_id, vec![f32::NAN; 1024])],
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("non-finite value"));
+    }
+
+    #[test]
+    fn persisted_vector_restore_rejects_duplicate_document_ids() {
+        let docs = vec![
+            CorpusDoc {
+                id: "D1".into(),
+                source: "a.md".into(),
+                text: "First document.".into(),
+            },
+            CorpusDoc {
+                id: "D1".into(),
+                source: "b.md".into(),
+                text: "Second document.".into(),
+            },
+        ];
+        let err = Index::from_persisted_vectors(docs, Arc::new(Embedder::hashing()), 800, vec![])
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("duplicate document id"));
     }
 
     #[tokio::test]

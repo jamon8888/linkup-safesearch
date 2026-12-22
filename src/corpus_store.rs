@@ -17,11 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const SCHEMA: &str = r#"
-PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = FULL;
+const SCHEMA_VERSION: i64 = 1;
 
+const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS corpus_documents (
     id TEXT PRIMARY KEY NOT NULL,
     source_token TEXT NOT NULL,
@@ -98,9 +96,25 @@ impl SqliteCorpusStore {
         }
         let connection = Connection::open(&path)
             .with_context(|| format!("opening corpus database {}", path.display()))?;
-        connection
-            .execute_batch(SCHEMA)
+        connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;",
+        )?;
+        let current_version: i64 =
+            connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if current_version > SCHEMA_VERSION {
+            bail!(
+                "corpus database schema version {current_version} is newer than supported version {SCHEMA_VERSION}"
+            );
+        }
+        let tx = connection.unchecked_transaction()?;
+        tx.execute_batch(SCHEMA)
             .with_context(|| format!("initializing corpus database {}", path.display()))?;
+        if current_version < SCHEMA_VERSION {
+            tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+        }
+        tx.commit()?;
         restrict_database_permissions(&path)?;
         Ok(Self {
             path,
@@ -205,11 +219,23 @@ impl CorpusStore for SqliteCorpusStore {
             .context("searching sanitized corpus with FTS5")
     }
 
+    /// Replaces the stored vectors for the model ids present in `vectors`.
+    ///
+    /// A full index build supplies every chunk of the current chunking, so old chunk
+    /// identities (for example after `chunk_chars` changes) must not survive and make
+    /// startup restoration fail on unknown chunk ids.
     fn put_vectors(&self, vectors: &[VectorRecord]) -> Result<()> {
         let connection = self.connection.lock().expect("corpus database lock");
         let tx = connection.unchecked_transaction()?;
+        let mut replaced_models = std::collections::HashSet::new();
         for vector in vectors {
             validate_vector(vector)?;
+            if replaced_models.insert(vector.model_id.as_str()) {
+                tx.execute(
+                    "DELETE FROM corpus_chunk_vectors WHERE model_id = ?1",
+                    params![vector.model_id],
+                )?;
+            }
             let bytes = vector
                 .values
                 .iter()
@@ -247,8 +273,11 @@ impl CorpusStore for SqliteCorpusStore {
     fn load_vectors(&self, model_id: &str) -> Result<Vec<VectorRecord>> {
         let connection = self.connection.lock().expect("corpus database lock");
         let mut statement = connection.prepare(
-            "SELECT chunk_id, doc_id, model_id, dimensions, vector_f32
-             FROM corpus_chunk_vectors WHERE model_id = ?1 ORDER BY chunk_id",
+            "SELECT v.chunk_id, v.doc_id, v.model_id, v.dimensions, v.vector_f32,
+                    v.content_hash, d.content_hash, d.sanitized_text
+             FROM corpus_chunk_vectors AS v
+             LEFT JOIN corpus_documents AS d ON d.id = v.doc_id
+             WHERE v.model_id = ?1 ORDER BY v.chunk_id",
         )?;
         let rows = statement.query_map(params![model_id], |row| {
             let dimensions: i64 = row.get(3)?;
@@ -259,11 +288,36 @@ impl CorpusStore for SqliteCorpusStore {
                 row.get::<_, String>(2)?,
                 dimensions,
                 bytes,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (chunk_id, doc_id, model_id, dimensions, bytes) = row?;
+            let (
+                chunk_id,
+                doc_id,
+                model_id,
+                dimensions,
+                bytes,
+                vector_content_hash,
+                document_content_hash,
+                sanitized_text,
+            ) = row?;
+            let Some(document_content_hash) = document_content_hash else {
+                bail!("durable vector references unknown document {doc_id}");
+            };
+            let Some(sanitized_text) = sanitized_text else {
+                bail!("durable vector references document without sanitized text {doc_id}");
+            };
+            let actual_document_hash = content_hash(&sanitized_text);
+            if document_content_hash != actual_document_hash {
+                bail!("sanitized document content hash mismatch for document {doc_id}");
+            }
+            if vector_content_hash != document_content_hash {
+                bail!("stale vector content hash for chunk {chunk_id}");
+            }
             let (chunks, remainder) = bytes.as_chunks::<4>();
             if !remainder.is_empty() {
                 bail!("invalid vector byte length for chunk {chunk_id}");
@@ -274,6 +328,9 @@ impl CorpusStore for SqliteCorpusStore {
                 .collect::<Vec<_>>();
             if dimensions <= 0 || values.len() != dimensions as usize {
                 bail!("invalid vector dimensions for chunk {chunk_id}");
+            }
+            if values.iter().any(|value| !value.is_finite()) {
+                bail!("invalid vector value for chunk {chunk_id}");
             }
             out.push(VectorRecord {
                 chunk_id,
@@ -305,6 +362,9 @@ fn validate_vector(vector: &VectorRecord) -> Result<()> {
         || vector.values.len() != vector.dimensions
     {
         bail!("invalid durable vector record");
+    }
+    if vector.values.iter().any(|value| !value.is_finite()) {
+        bail!("durable vector contains a non-finite value");
     }
     Ok(())
 }
@@ -443,7 +503,8 @@ mod tests {
     #[test]
     fn stores_and_reloads_vectors_without_claiming_ann() {
         let dir = tempdir().unwrap();
-        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let path = dir.path().join("corpus.sqlite");
+        let store = SqliteCorpusStore::open(&path).unwrap();
         let doc = document("[PERSON_1] contrat");
         store.upsert_document(&doc).unwrap();
         let vector = VectorRecord {
@@ -454,6 +515,228 @@ mod tests {
             values: vec![0.25, -1.0, 2.5],
         };
         store.put_vectors(std::slice::from_ref(&vector)).unwrap();
-        assert_eq!(store.load_vectors("test-model").unwrap(), vec![vector]);
+        assert_eq!(
+            store.load_vectors("test-model").unwrap(),
+            vec![vector.clone()]
+        );
+        drop(store);
+
+        let reopened = SqliteCorpusStore::open(&path).unwrap();
+        assert_eq!(reopened.load_vectors("test-model").unwrap(), vec![vector]);
+    }
+
+    #[test]
+    fn replacing_vectors_prunes_stale_chunk_identities_for_the_same_model() {
+        let dir = tempdir().unwrap();
+        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let doc = document("[PERSON_1] contrat");
+        store.upsert_document(&doc).unwrap();
+        let other_model = VectorRecord {
+            chunk_id: "chunk-1".into(),
+            doc_id: doc.id.clone(),
+            model_id: "other-model".into(),
+            dimensions: 1,
+            values: vec![0.5],
+        };
+        store
+            .put_vectors(&[
+                VectorRecord {
+                    model_id: "test-model".into(),
+                    ..other_model.clone()
+                },
+                other_model.clone(),
+            ])
+            .unwrap();
+
+        let replacement = VectorRecord {
+            chunk_id: "chunk-2".into(),
+            model_id: "test-model".into(),
+            values: vec![-0.5],
+            ..other_model.clone()
+        };
+        store
+            .put_vectors(std::slice::from_ref(&replacement))
+            .unwrap();
+
+        assert_eq!(store.load_vectors("test-model").unwrap(), vec![replacement]);
+        assert_eq!(
+            store.load_vectors("other-model").unwrap(),
+            vec![other_model]
+        );
+    }
+
+    #[test]
+    fn rejects_vectors_for_unknown_documents() {
+        let dir = tempdir().unwrap();
+        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let error = store
+            .put_vectors(&[VectorRecord {
+                chunk_id: "chunk-unknown".into(),
+                doc_id: "Ddoes-not-exist".into(),
+                model_id: "test-model".into(),
+                dimensions: 1,
+                values: vec![1.0],
+            }])
+            .unwrap_err();
+        assert!(error.to_string().contains("unknown document"));
+        assert!(store.load_vectors("test-model").unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_vectors_when_sanitized_document_content_changes() {
+        let dir = tempdir().unwrap();
+        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let original = document("[PERSON_1] contrat initial");
+        store.upsert_document(&original).unwrap();
+        store
+            .put_vectors(&[VectorRecord {
+                chunk_id: "chunk-stale".into(),
+                doc_id: original.id.clone(),
+                model_id: "test-model".into(),
+                dimensions: 2,
+                values: vec![0.5, -0.25],
+            }])
+            .unwrap();
+
+        store
+            .upsert_document(&CorpusDoc {
+                id: original.id.clone(),
+                source: original.source.clone(),
+                text: "[PERSON_1] contrat modifié".into(),
+            })
+            .unwrap();
+
+        let error = store.load_vectors("test-model").unwrap_err();
+        assert!(error.to_string().contains("stale vector content hash"));
+    }
+
+    #[test]
+    fn upgrades_a_pre_vector_database_schema() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("corpus.sqlite");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE corpus_documents (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    source_token TEXT NOT NULL,
+                    sanitized_text TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                PRAGMA user_version = 0;",
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = SqliteCorpusStore::open(&path).unwrap();
+        let version: i64 = store
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert!(store.load_vectors("test-model").unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_a_database_with_a_newer_schema_version() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("corpus.sqlite");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(&format!("PRAGMA user_version = {};", SCHEMA_VERSION + 1))
+            .unwrap();
+        drop(connection);
+
+        let error = SqliteCorpusStore::open(&path).err().unwrap();
+        assert!(error.to_string().contains("newer than supported version"));
+    }
+
+    #[test]
+    fn rejects_corrupted_dimensions_and_non_finite_values() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("corpus.sqlite");
+        let store = SqliteCorpusStore::open(&path).unwrap();
+        let doc = document("[PERSON_1] contrat");
+        store.upsert_document(&doc).unwrap();
+        let vector = VectorRecord {
+            chunk_id: "chunk-1".into(),
+            doc_id: doc.id.clone(),
+            model_id: "test-model".into(),
+            dimensions: 2,
+            values: vec![0.25, -1.0],
+        };
+        store.put_vectors(std::slice::from_ref(&vector)).unwrap();
+
+        let error = store
+            .put_vectors(&[VectorRecord {
+                values: vec![f32::NAN, 1.0],
+                ..vector.clone()
+            }])
+            .unwrap_err();
+        assert!(error.to_string().contains("non-finite"));
+
+        {
+            let connection = store.connection.lock().unwrap();
+            connection
+                .execute(
+                    "UPDATE corpus_chunk_vectors SET dimensions = 3 WHERE chunk_id = 'chunk-1'",
+                    [],
+                )
+                .unwrap();
+        }
+        let error = store.load_vectors("test-model").unwrap_err();
+        assert!(error.to_string().contains("invalid vector dimensions"));
+
+        {
+            let connection = store.connection.lock().unwrap();
+            connection
+                .execute(
+                    "UPDATE corpus_chunk_vectors
+                     SET dimensions = 2, vector_f32 = X'0000C07F0000803F'
+                     WHERE chunk_id = 'chunk-1'",
+                    [],
+                )
+                .unwrap();
+        }
+        let error = store.load_vectors("test-model").unwrap_err();
+        assert!(error.to_string().contains("invalid vector value"));
+    }
+
+    #[test]
+    fn rejects_vectors_when_stored_document_hash_no_longer_matches_text() {
+        let dir = tempdir().unwrap();
+        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let doc = document("[PERSON_1] contrat initial");
+        store.upsert_document(&doc).unwrap();
+        store
+            .put_vectors(&[VectorRecord {
+                chunk_id: "chunk-1".into(),
+                doc_id: doc.id.clone(),
+                model_id: "test-model".into(),
+                dimensions: 1,
+                values: vec![1.0],
+            }])
+            .unwrap();
+
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE corpus_documents SET sanitized_text = '[PERSON_1] contrat altéré' WHERE id = ?1",
+                params![doc.id],
+            )
+            .unwrap();
+
+        let error = store.load_vectors("test-model").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("sanitized document content hash mismatch")
+        );
     }
 }

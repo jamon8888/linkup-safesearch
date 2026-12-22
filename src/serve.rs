@@ -127,6 +127,7 @@ struct App {
     corpus_store: Arc<dyn CorpusStore>,
     corpus: Mutex<Corpus>,
     index: tokio::sync::RwLock<Option<Built>>,
+    startup_restore: StartupRestore,
 }
 
 /// Sanitized documents available to search (originals never live here).
@@ -141,6 +142,14 @@ struct Built {
     version: u64,
     ms: u128,
 }
+
+struct StartupRestore {
+    state: &'static str,
+    restored: bool,
+    vectors: usize,
+    diagnostic: Option<String>,
+}
+
 type Shared = Arc<App>;
 
 impl App {
@@ -202,6 +211,15 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         opts.vault_path.with_extension("sqlite"),
     )?);
     let persisted_docs = corpus_store.load_documents()?;
+    let embedder = opts
+        .embedder
+        .unwrap_or_else(|| Arc::new(Embedder::hashing()));
+    let (restored, startup_restore) = restore_startup_index(
+        corpus_store.as_ref(),
+        &persisted_docs,
+        embedder.clone(),
+        RAG_CHUNK_CHARS,
+    );
     let state: Shared = Arc::new(App {
         token,
         hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
@@ -220,16 +238,19 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         mock_linkup: opts.mock_linkup,
         ocr_languages: opts.ocr_languages,
         jobs: Mutex::new(Vec::new()),
-        embedder: opts
-            .embedder
-            .unwrap_or_else(|| Arc::new(Embedder::hashing())),
+        embedder,
         llm: opts.llm,
         corpus_store,
         corpus: Mutex::new(Corpus {
             docs: persisted_docs,
             version: 0,
         }),
-        index: tokio::sync::RwLock::new(None),
+        index: tokio::sync::RwLock::new(restored.map(|index| Built {
+            index: Arc::new(index),
+            version: 0,
+            ms: 0,
+        })),
+        startup_restore,
     });
 
     let api = Router::new()
@@ -277,6 +298,115 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
     }
     axum::serve(listener, router).await?;
     Ok(())
+}
+
+fn restore_startup_index(
+    store: &dyn CorpusStore,
+    docs: &[CorpusDoc],
+    embedder: Arc<Embedder>,
+    chunk_chars: usize,
+) -> (Option<Index>, StartupRestore) {
+    let model_id = embedder.info().model;
+    let expected_dims = embedder.info().dims;
+    let vectors = match store.load_vectors(&model_id) {
+        Ok(vectors) => vectors,
+        Err(error) => {
+            let diagnostic = format!(
+                "could not load persisted vectors for {model_id:?}: {error:#}; using SQLite FTS5"
+            );
+            eprintln!("[TRACE] startup index restore: {diagnostic}");
+            return (
+                None,
+                StartupRestore {
+                    state: "unavailable",
+                    restored: false,
+                    vectors: 0,
+                    diagnostic: Some(diagnostic),
+                },
+            );
+        }
+    };
+
+    if vectors.is_empty() {
+        let diagnostic = if docs.is_empty() {
+            "no persisted corpus documents or vectors".to_string()
+        } else {
+            format!(
+                "no persisted vectors for embedder {model_id:?}; using SQLite FTS5 until Build index"
+            )
+        };
+        eprintln!("[TRACE] startup index restore: {diagnostic}");
+        return (
+            None,
+            StartupRestore {
+                state: "absent",
+                restored: false,
+                vectors: 0,
+                diagnostic: Some(diagnostic),
+            },
+        );
+    }
+
+    let invalid = vectors.iter().find(|vector| {
+        vector.model_id != model_id
+            || vector.dimensions != expected_dims
+            || vector.values.len() != expected_dims
+            || vector.values.iter().any(|value| !value.is_finite())
+    });
+    if let Some(vector) = invalid {
+        let diagnostic = format!(
+            "persisted vectors are stale or incompatible for embedder {model_id:?} (chunk {:?}); using SQLite FTS5 until Build index",
+            vector.chunk_id
+        );
+        eprintln!("[TRACE] startup index restore: {diagnostic}");
+        return (
+            None,
+            StartupRestore {
+                state: "stale",
+                restored: false,
+                vectors: vectors.len(),
+                diagnostic: Some(diagnostic),
+            },
+        );
+    }
+
+    let vector_count = vectors.len();
+    let persisted = vectors
+        .into_iter()
+        .map(|vector| (vector.chunk_id, vector.values))
+        .collect();
+    match Index::from_persisted_vectors(docs.to_vec(), embedder, chunk_chars, persisted) {
+        Ok(index) => {
+            let diagnostic = format!(
+                "restored {vector_count} persisted vectors for embedder {model_id:?} without inference"
+            );
+            eprintln!("[TRACE] startup index restore: {diagnostic}");
+            (
+                Some(index),
+                StartupRestore {
+                    state: "restored",
+                    restored: true,
+                    vectors: vector_count,
+                    diagnostic: Some(diagnostic),
+                },
+            )
+        }
+        Err(error) => {
+            let diagnostic = format!(
+                "persisted vectors are stale for embedder {model_id:?}: {error:#}; using SQLite FTS5 until Build index"
+            );
+            eprintln!("[TRACE] startup index restore: {diagnostic}");
+            (
+                None,
+                StartupRestore {
+                    state: "stale",
+                    restored: false,
+                    vectors: vector_count,
+                    diagnostic: Some(diagnostic),
+                },
+            )
+        }
+    }
 }
 
 fn open_browser(url: &str) {
@@ -466,6 +596,7 @@ async fn status(State(app): State<Shared>) -> Json<Value> {
         "linkup_base_url": app.linkup_base_url.clone().unwrap_or_else(|| linkup::DEFAULT_BASE_URL.to_string()),
         "embedder": app.embedder.info(),
         "llm": app.llm.as_ref().map(|l| json!({ "endpoint": l.endpoint(), "model": l.model })),
+        "index_restore": startup_restore_view(&app.startup_restore),
         "corpus": corpus_view(&app).await,
         "ocr_built": cfg!(feature = "ocr"),
         "ocr_languages": app.ocr_languages,
@@ -476,6 +607,15 @@ async fn status(State(app): State<Shared>) -> Json<Value> {
             "french_patterns": legal::french_patterns().iter().map(|p| p.label.clone()).collect::<Vec<_>>(),
         },
     }))
+}
+
+fn startup_restore_view(restore: &StartupRestore) -> Value {
+    json!({
+        "state": restore.state,
+        "restored": restore.restored,
+        "vectors": restore.vectors,
+        "diagnostic": restore.diagnostic,
+    })
 }
 
 #[derive(Deserialize)]
@@ -1180,6 +1320,7 @@ async fn corpus_view(app: &App) -> Value {
     let built = app.index.read().await;
     json!({
         "docs": docs,
+        "startup_restore": startup_restore_view(&app.startup_restore),
         "index": built.as_ref().map(|b| json!({
             "chunks": b.index.chunks.len(), "docs": b.index.docs.len(), "stale": b.version != version, "build_ms": b.ms,
             "dense": b.index.has_dense(), "dense_error": b.index.dense_error,
@@ -1190,6 +1331,7 @@ async fn corpus_view(app: &App) -> Value {
 
 async fn corpus_clear(State(app): State<Shared>) -> ApiResult {
     app.unlocked()?;
+    let _guard = app.busy.lock().await;
     app.corpus_store.clear()?;
     {
         let mut c = app.corpus.lock().expect("corpus");
@@ -1225,6 +1367,20 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
     let progress = job.progress.clone();
     let task_app = app.clone();
     tokio::spawn(async move {
+        // Serialize index construction with corpus mutations. The snapshot was taken before
+        // this task was queued, so re-check the generation after acquiring the lock: a clear or
+        // ingest that won the race makes this build obsolete and it must never be published.
+        let _guard = task_app.busy.lock().await;
+        let current_version = task_app.corpus.lock().expect("corpus").version;
+        if current_version != version {
+            let message = format!(
+                "discarded stale index build: corpus changed from version {version} to {current_version}"
+            );
+            eprintln!("[TRACE] index build: {message}");
+            *job.error.lock().expect("job error") = Some(message);
+            *job.status.lock().expect("job status") = "stale".into();
+            return;
+        }
         let started = std::time::Instant::now();
         eprintln!("[TRACE] index build: start, {} docs", docs.len());
         let p = progress.clone();
@@ -1891,5 +2047,250 @@ mod tests {
         let e = js_escape("a`b${c}</script>\\");
         assert!(!e.contains("</"));
         assert!(e.contains("\\`") && e.contains("\\${"));
+    }
+
+    fn test_doc(text: &str) -> CorpusDoc {
+        let id = sanitized_document_id(text);
+        CorpusDoc {
+            source: sanitized_source_token(&id),
+            id,
+            text: text.to_string(),
+        }
+    }
+
+    fn test_store(dir: &std::path::Path, doc: &CorpusDoc) -> Arc<dyn CorpusStore> {
+        let store: Arc<dyn CorpusStore> =
+            Arc::new(SqliteCorpusStore::open(dir.join("corpus.sqlite")).unwrap());
+        store.upsert_document(doc).unwrap();
+        store
+    }
+
+    fn test_app(store: Arc<dyn CorpusStore>, docs: Vec<CorpusDoc>) -> Shared {
+        Arc::new(App {
+            token: "test-token".into(),
+            hosts: ["127.0.0.1:0".into(), "localhost:0".into()],
+            vault_path: PathBuf::new(),
+            passphrase: Mutex::new(Some("synthetic-test-passphrase".into())),
+            detector: None,
+            linkup_key: None,
+            chunk_chars: RAG_CHUNK_CHARS,
+            min_score: 0.5,
+            busy: tokio::sync::Mutex::new(()),
+            linkup_base_url: None,
+            mock_linkup: false,
+            ocr_languages: Vec::new(),
+            jobs: Mutex::new(Vec::new()),
+            embedder: Arc::new(Embedder::hashing()),
+            llm: None,
+            corpus_store: store,
+            corpus: Mutex::new(Corpus { docs, version: 0 }),
+            index: tokio::sync::RwLock::new(None),
+            startup_restore: StartupRestore {
+                state: "absent",
+                restored: false,
+                vectors: 0,
+                diagnostic: None,
+            },
+        })
+    }
+
+    fn ok<T>(result: Result<T, ApiError>) -> T {
+        result.unwrap_or_else(|e| panic!("api error {}: {}", e.0, e.1))
+    }
+
+    fn persisted_records(index: &Index) -> Vec<VectorRecord> {
+        let model_id = index.embedder_info().model;
+        index
+            .dense_vectors()
+            .unwrap()
+            .into_iter()
+            .map(|(chunk_id, doc_id, values)| VectorRecord {
+                chunk_id,
+                doc_id,
+                model_id: model_id.clone(),
+                dimensions: values.len(),
+                values,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn startup_restore_rebuilds_chunks_and_dense_vectors_without_inference() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = test_doc("[PERSON_1] a signé un contrat de rupture brutale avec [PERSON_2].");
+        let store = test_store(dir.path(), &doc);
+        let embedder = Arc::new(Embedder::hashing());
+        let built = Index::build(
+            vec![doc.clone()],
+            embedder.clone(),
+            RAG_CHUNK_CHARS,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let records = persisted_records(&built);
+        assert!(!records.is_empty());
+        store.put_vectors(&records).unwrap();
+        let vector_count = records.len();
+
+        let (restored, view) = restore_startup_index(
+            store.as_ref(),
+            std::slice::from_ref(&doc),
+            embedder,
+            RAG_CHUNK_CHARS,
+        );
+        assert_eq!(view.state, "restored");
+        assert!(view.restored);
+        assert_eq!(view.vectors, vector_count);
+        let index = restored.unwrap();
+        assert!(index.has_dense());
+        assert_eq!(index.chunks.len(), built.chunks.len());
+        assert_eq!(
+            index.dense_vectors().unwrap(),
+            built.dense_vectors().unwrap()
+        );
+        assert_eq!(vector_count, built.dense_vectors().unwrap().len());
+    }
+
+    #[tokio::test]
+    async fn startup_restore_marks_absent_stale_and_unavailable_vectors() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = test_doc("[PERSON_1] contrat initial");
+        let store = test_store(dir.path(), &doc);
+        let embedder = Arc::new(Embedder::hashing());
+        let model_id = embedder.info().model;
+
+        let (index, view) = restore_startup_index(
+            store.as_ref(),
+            std::slice::from_ref(&doc),
+            embedder.clone(),
+            RAG_CHUNK_CHARS,
+        );
+        assert!(index.is_none());
+        assert_eq!(view.state, "absent");
+        assert!(!view.restored);
+
+        store
+            .put_vectors(&[VectorRecord {
+                chunk_id: "D1:0-10".into(),
+                doc_id: doc.id.clone(),
+                model_id: model_id.clone(),
+                dimensions: 4,
+                values: vec![0.1; 4],
+            }])
+            .unwrap();
+        let (index, view) = restore_startup_index(
+            store.as_ref(),
+            std::slice::from_ref(&doc),
+            embedder.clone(),
+            RAG_CHUNK_CHARS,
+        );
+        assert!(index.is_none());
+        assert_eq!(view.state, "stale");
+        assert!(view.diagnostic.unwrap().contains("stale or incompatible"));
+
+        store.clear().unwrap();
+        store.upsert_document(&doc).unwrap();
+        let dims = embedder.info().dims;
+        store
+            .put_vectors(&[VectorRecord {
+                chunk_id: "D1:0-10".into(),
+                doc_id: doc.id.clone(),
+                model_id: model_id.clone(),
+                dimensions: dims,
+                values: vec![0.1; dims],
+            }])
+            .unwrap();
+        store
+            .upsert_document(&CorpusDoc {
+                text: "[PERSON_1] contrat modifié".into(),
+                ..doc.clone()
+            })
+            .unwrap();
+        let (index, view) = restore_startup_index(
+            store.as_ref(),
+            std::slice::from_ref(&doc),
+            embedder,
+            RAG_CHUNK_CHARS,
+        );
+        assert!(index.is_none());
+        assert_eq!(view.state, "unavailable");
+        assert!(
+            view.diagnostic
+                .unwrap()
+                .contains("stale vector content hash")
+        );
+    }
+
+    #[tokio::test]
+    async fn index_start_discards_a_build_after_corpus_clear_wins_the_race() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = test_doc("[PERSON_1] contrat de rupture brutale");
+        let store = test_store(dir.path(), &doc);
+        let app = test_app(store, vec![doc]);
+        app.corpus.lock().expect("corpus").version = 1;
+
+        let busy = app.busy.lock().await;
+        let response = ok(index_start(State(app.clone())).await);
+        let job_id = response.0["id"].as_str().unwrap().to_string();
+        // Simulate corpus_clear winning `busy` while this build is queued: the snapshot
+        // is stale and the build must neither publish an index nor rewrite durable vectors.
+        app.corpus_store.clear().unwrap();
+        {
+            let mut c = app.corpus.lock().expect("corpus");
+            c.docs.clear();
+            c.version += 1;
+        }
+        *app.index.write().await = None;
+        drop(busy);
+
+        let mut settled = false;
+        for _ in 0..500 {
+            let job = ok(job_get(State(app.clone()), Path(job_id.clone())).await).0;
+            let status = job["status"].as_str().unwrap();
+            if status != "running" {
+                assert_eq!(status, "stale");
+                assert!(
+                    job["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("discarded stale index build")
+                );
+                settled = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(settled, "index build did not settle");
+        assert!(app.index.read().await.is_none());
+        assert!(
+            app.corpus_store
+                .load_vectors(&app.embedder.info().model)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn corpus_clear_removes_persisted_vectors_and_published_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = test_doc("[PERSON_1] contrat de rupture brutale");
+        let store = test_store(dir.path(), &doc);
+        let app = test_app(store, vec![doc]);
+        app.corpus.lock().expect("corpus").version = 1;
+        let before = app.corpus.lock().expect("corpus").version;
+
+        let response = ok(corpus_clear(State(app.clone())).await).0;
+        assert!(response["corpus"]["index"].is_null());
+        assert_eq!(app.corpus.lock().expect("corpus").version, before + 1);
+        assert!(app.corpus.lock().expect("corpus").docs.is_empty());
+        assert!(app.index.read().await.is_none());
+        assert!(app.corpus_store.load_documents().unwrap().is_empty());
+        assert!(
+            app.corpus_store
+                .load_vectors(&app.embedder.info().model)
+                .unwrap()
+                .is_empty()
+        );
     }
 }
