@@ -288,13 +288,13 @@ the display only.
 
 ### Persistent corpus storage
 
-The local server keeps the sanitized corpus in a SQLite database next to the vault (`vault.sqlite` for the default
-`vault.xpii`). `CorpusStore` opens it at startup and reloads documents after a restart. SQLite FTS5 stores only
+The local server keeps the sanitized corpus in a SQLite database next to the vault (`vault.xpii.sqlite` for the default
+`vault.xpii`; the full vault filename is retained so distinct vaults never share a corpus). `CorpusStore` opens it at startup and reloads documents after a restart. SQLite FTS5 stores only
 pseudonymized text; file names are replaced by opaque `[DOC_…]` source tokens, and repeated ingestion of the same
 sanitized document is idempotent. The encrypted vault remains the only place where originals are stored.
 
-The database also stores little-endian `f32` chunk vectors keyed by model, dimension and a SHA-256 hash of the
-sanitized document text. After **Build index**, a restart reloads matching persisted vectors into the BM25 and dense
+The database also stores little-endian `f32` chunk vectors keyed by a stable embedder configuration fingerprint,
+dimension and a SHA-256 hash of the sanitized document text. After **Build index**, a restart reloads matching persisted vectors into the BM25 and dense
 search index without re-running inference, so lexical, hybrid and semantic queries, extractive citations and optional
 LLM synthesis keep working. Document content hashes, chunk identities and dimensions are verified on load; stale or
 incompatible vectors are rejected and the Search tab falls back to the durable SQLite FTS5 index until **Build index**

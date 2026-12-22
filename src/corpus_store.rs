@@ -273,49 +273,61 @@ impl CorpusStore for SqliteCorpusStore {
     fn load_vectors(&self, model_id: &str) -> Result<Vec<VectorRecord>> {
         let connection = self.connection.lock().expect("corpus database lock");
         let mut statement = connection.prepare(
-            "SELECT v.chunk_id, v.doc_id, v.model_id, v.dimensions, v.vector_f32,
-                    v.content_hash, d.content_hash, d.sanitized_text
-             FROM corpus_chunk_vectors AS v
-             LEFT JOIN corpus_documents AS d ON d.id = v.doc_id
-             WHERE v.model_id = ?1 ORDER BY v.chunk_id",
+            "SELECT chunk_id, doc_id, model_id, dimensions, vector_f32, content_hash
+             FROM corpus_chunk_vectors WHERE model_id = ?1 ORDER BY chunk_id",
         )?;
         let rows = statement.query_map(params![model_id], |row| {
-            let dimensions: i64 = row.get(3)?;
-            let bytes: Vec<u8> = row.get(4)?;
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
-                dimensions,
-                bytes,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Vec<u8>>(4)?,
                 row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
             ))
         })?;
-        let mut out = Vec::new();
+        let mut raw = Vec::new();
+        let mut doc_ids = std::collections::HashSet::new();
         for row in rows {
-            let (
-                chunk_id,
-                doc_id,
-                model_id,
-                dimensions,
-                bytes,
-                vector_content_hash,
-                document_content_hash,
-                sanitized_text,
-            ) = row?;
-            let Some(document_content_hash) = document_content_hash else {
+            let (chunk_id, doc_id, model_id, dimensions, bytes, content_hash) = row?;
+            doc_ids.insert(doc_id.clone());
+            raw.push((chunk_id, doc_id, model_id, dimensions, bytes, content_hash));
+        }
+        if raw.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Hash each distinct referenced document once, not once per chunk vector.
+        let mut doc_hashes = std::collections::HashMap::with_capacity(doc_ids.len());
+        {
+            let mut documents = connection
+                .prepare("SELECT id, content_hash, sanitized_text FROM corpus_documents")?;
+            let rows = documents.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, stored_hash, sanitized_text) = row?;
+                if !doc_ids.contains(&id) {
+                    continue;
+                }
+                let actual_hash = content_hash(&sanitized_text);
+                if stored_hash != actual_hash {
+                    bail!("sanitized document content hash mismatch for document {id}");
+                }
+                doc_hashes.insert(id, actual_hash);
+            }
+        }
+
+        let mut out = Vec::new();
+        for (chunk_id, doc_id, model_id, dimensions, bytes, vector_content_hash) in raw {
+            let Some(document_content_hash) = doc_hashes.get(&doc_id) else {
                 bail!("durable vector references unknown document {doc_id}");
             };
-            let Some(sanitized_text) = sanitized_text else {
-                bail!("durable vector references document without sanitized text {doc_id}");
-            };
-            let actual_document_hash = content_hash(&sanitized_text);
-            if document_content_hash != actual_document_hash {
-                bail!("sanitized document content hash mismatch for document {doc_id}");
-            }
-            if vector_content_hash != document_content_hash {
+            if vector_content_hash != document_content_hash.as_str() {
                 bail!("stale vector content hash for chunk {chunk_id}");
             }
             let (chunks, remainder) = bytes.as_chunks::<4>();
@@ -523,6 +535,37 @@ mod tests {
 
         let reopened = SqliteCorpusStore::open(&path).unwrap();
         assert_eq!(reopened.load_vectors("test-model").unwrap(), vec![vector]);
+    }
+
+    #[test]
+    fn loads_many_vectors_for_one_document_and_detects_a_single_stale_chunk() {
+        let dir = tempdir().unwrap();
+        let store = SqliteCorpusStore::open(dir.path().join("corpus.sqlite")).unwrap();
+        let doc = document("[PERSON_1] contrat de rupture brutale");
+        store.upsert_document(&doc).unwrap();
+        let records = (0..8)
+            .map(|i| VectorRecord {
+                chunk_id: format!("chunk-{i}"),
+                doc_id: doc.id.clone(),
+                model_id: "test-model".into(),
+                dimensions: 2,
+                values: vec![i as f32, -(i as f32)],
+            })
+            .collect::<Vec<_>>();
+        store.put_vectors(&records).unwrap();
+        assert_eq!(store.load_vectors("test-model").unwrap(), records);
+
+        let connection = store.connection.lock().unwrap();
+        connection
+            .execute(
+                "UPDATE corpus_chunk_vectors SET content_hash = 'stale'
+                 WHERE chunk_id = 'chunk-4'",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        let error = store.load_vectors("test-model").unwrap_err();
+        assert!(error.to_string().contains("stale vector content hash"));
     }
 
     #[test]

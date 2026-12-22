@@ -346,6 +346,8 @@ pub enum Role {
 pub struct EmbedderInfo {
     pub kind: &'static str,
     pub model: String,
+    /// Stable hash of this embedder's configuration, used as the durable vector key.
+    pub fingerprint: String,
     pub dims: usize,
     /// Trained on many languages: a French query can retrieve an English passage.
     pub multilingual: bool,
@@ -580,11 +582,78 @@ impl Embedder {
         )
     }
 
+    /// Stable identity of the embedding configuration, used as the durable vector key.
+    ///
+    /// `info().model` is a display name: distinct concept lexicons and distinct local
+    /// model artifact directories can share it. Fingerprinting the configuration
+    /// prevents restoring vectors into a different coordinate system.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        match self {
+            Embedder::Hashing { dim } => format!("hashing:{dim}"),
+            Embedder::Concepts { groups } => {
+                let mut h = Sha256::new();
+                h.update(b"concepts\0");
+                for group in groups {
+                    h.update(b"group\0");
+                    for phrase in group {
+                        h.update(phrase.as_bytes());
+                        h.update(b"\0");
+                    }
+                }
+                format!("concepts:{:x}", h.finalize())
+            }
+            #[cfg(feature = "embeddings")]
+            Embedder::Candle { engine } => {
+                let mut h = Sha256::new();
+                h.update(b"candle\0");
+                let dir = engine
+                    .dir
+                    .canonicalize()
+                    .unwrap_or_else(|_| engine.dir.clone());
+                h.update(dir.to_string_lossy().as_bytes());
+                h.update(b"\0");
+                // Small text artifacts are hashed by content; the ~1.1 GB weights file
+                // is identified by canonical path, byte length and modification time.
+                for name in ["config.json", "tokenizer.json", "model.safetensors"] {
+                    let path = engine.dir.join(name);
+                    match std::fs::metadata(&path) {
+                        Ok(meta) => {
+                            h.update(name.as_bytes());
+                            h.update(b":len=");
+                            h.update(meta.len().to_string().as_bytes());
+                            if let Ok(modified) = meta.modified() {
+                                h.update(b":mtime=");
+                                h.update(
+                                    format!(
+                                        "{:?}",
+                                        modified
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .unwrap_or_default()
+                                    )
+                                    .as_bytes(),
+                                );
+                            }
+                            if name != "model.safetensors" {
+                                std::fs::read(&path).map(|bytes| h.update(&bytes)).ok();
+                            }
+                        }
+                        Err(_) => h.update(b"missing"),
+                    }
+                    h.update(b"\0");
+                }
+                format!("candle:{:x}", h.finalize())
+            }
+        }
+    }
+
     pub fn info(&self) -> EmbedderInfo {
+        let fingerprint = self.fingerprint();
         match self {
             Embedder::Hashing { dim } => EmbedderInfo {
                 kind: "hashing",
                 model: "char 3-5-gram feature hashing".into(),
+                fingerprint,
                 dims: *dim,
                 multilingual: false,
                 semantic: false,
@@ -593,6 +662,7 @@ impl Embedder {
             Embedder::Concepts { groups } => EmbedderInfo {
                 kind: "concepts-test-double",
                 model: format!("hand-written lexicon, {} concepts", groups.len()),
+                fingerprint,
                 dims: groups.len(),
                 multilingual: true,
                 semantic: true,
@@ -602,6 +672,7 @@ impl Embedder {
             Embedder::Candle { engine } => EmbedderInfo {
                 kind: "candle",
                 model: "multilingual-e5-base".into(),
+                fingerprint,
                 dims: 768,
                 multilingual: true,
                 semantic: true,
@@ -1512,6 +1583,19 @@ mod tests {
                 ["72 heures","72 hours"]]"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn embedder_fingerprint_distinguishes_same_dimension_different_configurations() {
+        let a = Embedder::concepts_from_json(r#"[["contract"],["banana"]]"#).unwrap();
+        let b = Embedder::concepts_from_json(r#"[["banana"],["contract"]]"#).unwrap();
+        let same = Embedder::concepts_from_json(r#"[["contract"],["banana"]]"#).unwrap();
+        assert_eq!(a.info().model, b.info().model);
+        assert_eq!(a.info().dims, b.info().dims);
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        assert_eq!(a.fingerprint(), same.fingerprint());
+        assert_eq!(a.info().fingerprint, a.fingerprint());
+        assert_ne!(Embedder::hashing().fingerprint(), a.fingerprint());
     }
 
     #[tokio::test]

@@ -32,7 +32,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -207,9 +207,7 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
         }
         None => None,
     };
-    let corpus_store = Arc::new(SqliteCorpusStore::open(
-        opts.vault_path.with_extension("sqlite"),
-    )?);
+    let corpus_store = Arc::new(SqliteCorpusStore::open(corpus_db_path(&opts.vault_path))?);
     let persisted_docs = corpus_store.load_documents()?;
     let embedder = opts
         .embedder
@@ -300,19 +298,34 @@ pub async fn serve(opts: ServeOptions) -> Result<()> {
     Ok(())
 }
 
+/// Append `.sqlite` to the complete vault filename so distinct vault files never
+/// share a corpus database. The resulting path is a private local database, not
+/// corpus content: identifying document filenames still never enter the corpus.
+fn corpus_db_path(vault_path: &FsPath) -> PathBuf {
+    let mut filename = vault_path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_else(|| "vault.xpii".into());
+    filename.push(".sqlite");
+    let mut path = vault_path.to_path_buf();
+    path.set_file_name(filename);
+    path
+}
+
 fn restore_startup_index(
     store: &dyn CorpusStore,
     docs: &[CorpusDoc],
     embedder: Arc<Embedder>,
     chunk_chars: usize,
 ) -> (Option<Index>, StartupRestore) {
-    let model_id = embedder.info().model;
+    let model = embedder.info().model;
+    let model_id = embedder.fingerprint();
     let expected_dims = embedder.info().dims;
     let vectors = match store.load_vectors(&model_id) {
         Ok(vectors) => vectors,
         Err(error) => {
             let diagnostic = format!(
-                "could not load persisted vectors for {model_id:?}: {error:#}; using SQLite FTS5"
+                "could not load persisted vectors for {model:?}: {error:#}; using SQLite FTS5"
             );
             eprintln!("[TRACE] startup index restore: {diagnostic}");
             return (
@@ -332,7 +345,7 @@ fn restore_startup_index(
             "no persisted corpus documents or vectors".to_string()
         } else {
             format!(
-                "no persisted vectors for embedder {model_id:?}; using SQLite FTS5 until Build index"
+                "no persisted vectors for embedder {model:?}; using SQLite FTS5 until Build index"
             )
         };
         eprintln!("[TRACE] startup index restore: {diagnostic}");
@@ -355,7 +368,7 @@ fn restore_startup_index(
     });
     if let Some(vector) = invalid {
         let diagnostic = format!(
-            "persisted vectors are stale or incompatible for embedder {model_id:?} (chunk {:?}); using SQLite FTS5 until Build index",
+            "persisted vectors are stale or incompatible for embedder {model:?} (chunk {:?}); using SQLite FTS5 until Build index",
             vector.chunk_id
         );
         eprintln!("[TRACE] startup index restore: {diagnostic}");
@@ -378,7 +391,7 @@ fn restore_startup_index(
     match Index::from_persisted_vectors(docs.to_vec(), embedder, chunk_chars, persisted) {
         Ok(index) => {
             let diagnostic = format!(
-                "restored {vector_count} persisted vectors for embedder {model_id:?} without inference"
+                "restored {vector_count} persisted vectors for embedder {model:?} without inference"
             );
             eprintln!("[TRACE] startup index restore: {diagnostic}");
             (
@@ -393,7 +406,7 @@ fn restore_startup_index(
         }
         Err(error) => {
             let diagnostic = format!(
-                "persisted vectors are stale for embedder {model_id:?}: {error:#}; using SQLite FTS5 until Build index"
+                "persisted vectors are stale for embedder {model:?}: {error:#}; using SQLite FTS5 until Build index"
             );
             eprintln!("[TRACE] startup index restore: {diagnostic}");
             (
@@ -1003,13 +1016,15 @@ async fn linkup_call(State(app): State<Shared>, Json(req): Json<CallBody>) -> Ap
             .ok_or_else(|| bad("query: a JSON object is required"))?;
         let mut pairs = Vec::new();
         for (key, value) in object {
-            match value {
-                Value::Array(values) => {
-                    for value in values {
-                        pairs.push((key.clone(), query_scalar(value)?));
-                    }
-                }
-                value => pairs.push((key.clone(), query_scalar(value)?)),
+            linkup::guard_text(key, Some(&vault)).map_err(|e| bad(format!("{e:#}")))?;
+            let values: Vec<&Value> = match value {
+                Value::Array(values) => values.iter().collect(),
+                value => vec![value],
+            };
+            for value in values {
+                let scalar = query_scalar(value)?;
+                linkup::guard_text(&scalar, Some(&vault)).map_err(|e| bad(format!("{e:#}")))?;
+                pairs.push((key.clone(), scalar));
             }
         }
         pairs
@@ -1410,7 +1425,7 @@ async fn index_start(State(app): State<Shared>) -> ApiResult {
                     started.elapsed()
                 );
                 if let Some(vectors) = index.dense_vectors() {
-                    let model_id = index.embedder_info().model;
+                    let model_id = task_app.embedder.fingerprint();
                     let records = vectors
                         .into_iter()
                         .map(|(chunk_id, doc_id, values)| VectorRecord {
@@ -1551,7 +1566,7 @@ async fn search(State(app): State<Shared>, Json(body): Json<SearchBody>) -> ApiR
     let (index, stale) = match built_index(&app).await {
         Ok(value) => value,
         Err(_error) if body.mode != Mode::Semantic => {
-            return durable_lexical_search(&app, &body, &pseudo, started);
+            return durable_lexical_search(&app, &vault, &body, &pseudo, started);
         }
         Err(error) => return Err(error),
     };
@@ -1630,6 +1645,7 @@ async fn search(State(app): State<Shared>, Json(body): Json<SearchBody>) -> ApiR
 /// extractive citations and LLM synthesis still require the full Build index path.
 fn durable_lexical_search(
     app: &App,
+    vault: &Vault,
     body: &SearchBody,
     pseudo: &str,
     started: std::time::Instant,
@@ -1650,7 +1666,7 @@ fn durable_lexical_search(
                 "semantic_rank": Value::Null,
                 "semantic_score": Value::Null,
                 "matched_terms": [],
-                "segments": [{ "text": hit.snippet, "cite": Value::Null }],
+                "segments": [{ "text": shown(vault, &hit.snippet, body.reveal), "cite": Value::Null }],
             })
         })
         .collect::<Vec<_>>();
@@ -1979,12 +1995,38 @@ async fn ask_combined(State(app): State<Shared>, Json(body): Json<AskBody>) -> A
     })))
 }
 
+/// Map gold-file document filenames to the opaque `[DOC_…]` sources of the
+/// persisted corpus by matching each labelled expected passage. Filenames never
+/// enter the corpus, so exact filename comparison would skip every query.
+fn resolve_opaque_gold(index: &Index, gold: &[rag::GoldQuery]) -> Vec<rag::GoldQuery> {
+    gold.iter()
+        .map(|g| {
+            if index.docs.iter().any(|d| d.source == g.source) {
+                return g.clone();
+            }
+            let want = rag::fold(&g.expect);
+            let matched = index
+                .docs
+                .iter()
+                .find(|d| rag::fold(&d.text).contains(&want));
+            match matched {
+                Some(doc) => rag::GoldQuery {
+                    source: doc.source.clone(),
+                    ..g.clone()
+                },
+                None => g.clone(),
+            }
+        })
+        .collect()
+}
+
 async fn search_eval(State(app): State<Shared>) -> ApiResult {
     let pass = app.unlocked()?;
     let vault = Vault::open_existing(&app.vault_path, &pass)?;
     let (index, stale) = built_index(&app).await?;
     let gold: Vec<rag::GoldQuery> =
         serde_json::from_str(RAG_GOLD).map_err(|e| bad(e.to_string()))?;
+    let gold = resolve_opaque_gold(&index, &gold);
     let mut rows = Vec::new();
     for mode in [Mode::Hybrid, Mode::Lexical, Mode::Semantic] {
         if mode == Mode::Semantic && !index.has_dense() {
@@ -2066,10 +2108,18 @@ mod tests {
     }
 
     fn test_app(store: Arc<dyn CorpusStore>, docs: Vec<CorpusDoc>) -> Shared {
+        test_app_with_vault(store, docs, PathBuf::new())
+    }
+
+    fn test_app_with_vault(
+        store: Arc<dyn CorpusStore>,
+        docs: Vec<CorpusDoc>,
+        vault_path: PathBuf,
+    ) -> Shared {
         Arc::new(App {
             token: "test-token".into(),
             hosts: ["127.0.0.1:0".into(), "localhost:0".into()],
-            vault_path: PathBuf::new(),
+            vault_path,
             passphrase: Mutex::new(Some("synthetic-test-passphrase".into())),
             detector: None,
             linkup_key: None,
@@ -2099,7 +2149,7 @@ mod tests {
     }
 
     fn persisted_records(index: &Index) -> Vec<VectorRecord> {
-        let model_id = index.embedder_info().model;
+        let model_id = index.embedder_info().fingerprint;
         index
             .dense_vectors()
             .unwrap()
@@ -2153,12 +2203,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_restore_rejects_vectors_from_a_different_lexicon_with_the_same_display_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = test_doc("[PERSON_1] contract");
+        let store = test_store(dir.path(), &doc);
+        let first = Arc::new(Embedder::concepts_from_json(r#"[["contract"],["banana"]]"#).unwrap());
+        let built = Index::build(vec![doc.clone()], first.clone(), RAG_CHUNK_CHARS, |_, _| {})
+            .await
+            .unwrap();
+        let records = persisted_records(&built);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].values, vec![1.0, 0.0]);
+        store.put_vectors(&records).unwrap();
+
+        let second =
+            Arc::new(Embedder::concepts_from_json(r#"[["banana"],["contract"]]"#).unwrap());
+        assert_eq!(first.info().model, second.info().model);
+        assert_eq!(first.info().dims, second.info().dims);
+        let (index, view) = restore_startup_index(
+            store.as_ref(),
+            std::slice::from_ref(&doc),
+            second,
+            RAG_CHUNK_CHARS,
+        );
+        assert!(index.is_none());
+        assert_eq!(
+            view.state, "absent",
+            "different fingerprint selects no vectors"
+        );
+    }
+
+    #[tokio::test]
     async fn startup_restore_marks_absent_stale_and_unavailable_vectors() {
         let dir = tempfile::tempdir().unwrap();
         let doc = test_doc("[PERSON_1] contrat initial");
         let store = test_store(dir.path(), &doc);
         let embedder = Arc::new(Embedder::hashing());
-        let model_id = embedder.info().model;
+        let model_id = embedder.fingerprint();
 
         let (index, view) = restore_startup_index(
             store.as_ref(),
@@ -2265,7 +2346,7 @@ mod tests {
         assert!(app.index.read().await.is_none());
         assert!(
             app.corpus_store
-                .load_vectors(&app.embedder.info().model)
+                .load_vectors(&app.embedder.fingerprint())
                 .unwrap()
                 .is_empty()
         );
@@ -2288,9 +2369,96 @@ mod tests {
         assert!(app.corpus_store.load_documents().unwrap().is_empty());
         assert!(
             app.corpus_store
-                .load_vectors(&app.embedder.info().model)
+                .load_vectors(&app.embedder.fingerprint())
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn corpus_db_path_retains_the_complete_vault_filename() {
+        let a = corpus_db_path(FsPath::new("/dossiers/case.xpii"));
+        let b = corpus_db_path(FsPath::new("/dossiers/case.vault"));
+        assert_eq!(a, PathBuf::from("/dossiers/case.xpii.sqlite"));
+        assert_eq!(b, PathBuf::from("/dossiers/case.vault.sqlite"));
+        assert_ne!(a, b);
+    }
+
+    #[tokio::test]
+    async fn opaque_gold_resolution_replaces_sample_filenames_with_corpus_tokens() {
+        let docs = vec![
+            test_doc("[PERSON_1] La responsabilité de l'auteur de la rupture est engagée."),
+            test_doc("[PERSON_2] within 72 hours after having become aware of the breach"),
+        ];
+        let index = Index::build(
+            docs.clone(),
+            Arc::new(Embedder::hashing()),
+            RAG_CHUNK_CHARS,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let gold: Vec<rag::GoldQuery> = serde_json::from_str(RAG_GOLD).unwrap();
+        let resolved = resolve_opaque_gold(&index, &gold);
+        assert_eq!(resolved.len(), gold.len());
+        assert_eq!(resolved[0].source, docs[0].source);
+        assert_eq!(resolved[1].source, docs[1].source);
+        assert_eq!(
+            resolved[2].source, gold[2].source,
+            "unmatched expectations keep their gold source for diagnostics"
+        );
+    }
+
+    #[test]
+    fn durable_lexical_search_applies_reveal_only_when_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let pass = "synthetic-test-passphrase";
+        let vault_path = dir.path().join("case.xpii");
+        let mut vault = Vault::new();
+        let token = vault.register("PERSON", "Jean Dupont");
+        vault.save(&vault_path, pass).unwrap();
+        let vault = Vault::open_existing(&vault_path, pass).unwrap();
+
+        let text = format!("{token} a signé le contrat de rupture brutale");
+        let doc = test_doc(&text);
+        let store = test_store(dir.path(), &doc);
+        let app = test_app_with_vault(store, vec![doc], vault_path);
+
+        let body = SearchBody {
+            query: "contrat rupture".into(),
+            k: 5,
+            mode: Mode::Hybrid,
+            answer: None,
+            reveal: false,
+        };
+        let token_response = ok(durable_lexical_search(
+            &app,
+            &vault,
+            &body,
+            "contrat rupture",
+            std::time::Instant::now(),
+        ))
+        .0;
+        assert_eq!(token_response["backend"], "sqlite_fts5");
+        assert_eq!(
+            token_response["results"][0]["segments"][0]["text"],
+            format!("{token} a signé le contrat de rupture brutale")
+        );
+
+        let revealed = ok(durable_lexical_search(
+            &app,
+            &vault,
+            &SearchBody {
+                reveal: true,
+                ..body
+            },
+            "contrat rupture",
+            std::time::Instant::now(),
+        ))
+        .0;
+        assert_eq!(
+            revealed["results"][0]["segments"][0]["text"],
+            "Jean Dupont a signé le contrat de rupture brutale"
         );
     }
 }

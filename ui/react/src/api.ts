@@ -38,7 +38,7 @@ export async function pollJob(
   for (;;) {
     const job = await api(`/jobs/${encodeURIComponent(id)}`);
     onProgress?.(job);
-    if (job.status === 'done' || job.status === 'failed') return job;
+    if (job.status === 'done' || job.status === 'failed' || job.status === 'stale') return job;
     await new Promise((r) => setTimeout(r, 700));
   }
 }
@@ -51,8 +51,9 @@ export interface Status {
   detector: string | null;
   linkup_key_configured: boolean;
   mock_linkup: boolean;
-  embedder: {kind: string; model: string; dims: number; multilingual: boolean; semantic: boolean; note: string};
-  corpus: {docs: Array<{id: string; source: string; chars: number}>; index: any};
+  embedder: {kind: string; model: string; fingerprint: string; dims: number; multilingual: boolean; semantic: boolean; note: string};
+  index_restore?: {state: string; restored: boolean; vectors: number; diagnostic: string | null};
+  corpus: {docs: Array<{id: string; source: string; chars: number}>; index: any; startup_restore?: {state: string; restored: boolean; vectors: number; diagnostic: string | null}};
   ocr_built: boolean;
   layers: any;
 }

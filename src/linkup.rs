@@ -856,25 +856,23 @@ impl Client {
         if let Some(b) = body {
             validate_body(op, b)?;
         }
-        let cost = body.map(|b| estimate(op, b)).unwrap_or(0.0);
-        self.reserve(cost)?;
         let (method, path) = op.route(id);
-        let mut url = format!("{}{}", self.base, path);
-        if !query.is_empty() {
-            let mut parsed = reqwest::Url::parse(&url).map_err(|e| LinkupError {
+        let mut parsed =
+            reqwest::Url::parse(&format!("{}{}", self.base, path)).map_err(|e| LinkupError {
                 status: None,
                 code: "CLIENT_URL".into(),
                 message: e.to_string(),
                 details: vec![],
             })?;
-            {
-                let mut pairs = parsed.query_pairs_mut();
-                for (key, value) in query {
-                    pairs.append_pair(key, value);
-                }
+        if !query.is_empty() {
+            let mut pairs = parsed.query_pairs_mut();
+            for (key, value) in query {
+                pairs.append_pair(key, value);
             }
-            url = parsed.to_string();
         }
+        let url = parsed.to_string();
+        let cost = body.map(|b| estimate(op, b)).unwrap_or(0.0);
+        self.reserve(cost)?;
         let started = Instant::now();
         let mut last: Option<LinkupError> = None;
 
@@ -1008,7 +1006,12 @@ impl Client {
                 details: vec![],
             })?;
         let status = response.status().as_u16();
-        let text = response.text().await.unwrap_or_default();
+        let text = response.text().await.map_err(|e| LinkupError {
+            status: None,
+            code: "NETWORK".into(),
+            message: e.without_url().to_string(),
+            details: vec![],
+        })?;
         if !(200..300).contains(&status) {
             let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
             return Err(LinkupError::from_response(status, &body));
@@ -1076,13 +1079,20 @@ pub fn guard_text(text: &str, vault: Option<&Vault>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Apply [`guard_text`] to every string in a JSON body (API explorer, tasks batches).
+/// Apply [`guard_text`] to every key and scalar in a JSON value (API explorer,
+/// tasks batches). Numbers and booleans are checked in the textual form in which
+/// query parameters and outbound JSON can carry them.
 pub fn guard_json(value: &Value, vault: Option<&Vault>) -> anyhow::Result<()> {
     match value {
         Value::String(s) => guard_text(s, vault),
+        Value::Number(n) => guard_text(&n.to_string(), vault),
+        Value::Bool(b) => guard_text(&b.to_string(), vault),
         Value::Array(a) => a.iter().try_for_each(|v| guard_json(v, vault)),
-        Value::Object(o) => o.values().try_for_each(|v| guard_json(v, vault)),
-        _ => Ok(()),
+        Value::Object(o) => o.iter().try_for_each(|(k, v)| {
+            guard_text(k, vault)?;
+            guard_json(v, vault)
+        }),
+        Value::Null => Ok(()),
     }
 }
 
@@ -1292,6 +1302,35 @@ mod tests {
             guard_json(&json!({"q": "voir [PERSON_1]"}), None).is_err(),
             "raw tokens never leave"
         );
+        assert!(guard_json(&json!({"Jean Dupont": "x"}), Some(&v)).is_err());
+        assert!(guard_json(&json!({"cursor": 123456789}), Some(&v)).is_ok());
+
+        let mut numbers = Vault::new();
+        numbers.register("IBAN", "123456789");
+        assert!(guard_json(&json!({"cursor": 123456789}), Some(&numbers)).is_err());
+        assert!(guard_json(&json!({"ok": true}), Some(&numbers)).is_ok());
+        let mut booleans = Vault::new();
+        booleans.register("FLAG", "true");
+        assert!(guard_json(&json!({"ok": true}), Some(&booleans)).is_err());
+    }
+
+    #[tokio::test]
+    async fn invalid_base_url_does_not_charge_the_budget() {
+        let c = Client::new("k", Some("not-a-url")).unwrap();
+        let err = c
+            .call_with_query(
+                Op::Search,
+                None,
+                Some(
+                    &json!({"q": "article 1240", "depth": "flash", "outputType": "searchResults"}),
+                ),
+                &[("page".into(), "1".into())],
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "CLIENT_URL");
+        assert_eq!(c.spent(), 0.0);
+        assert_eq!(c.calls(), 0);
     }
 
     #[tokio::test]

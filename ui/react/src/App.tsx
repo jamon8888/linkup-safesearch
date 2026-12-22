@@ -151,7 +151,7 @@ function AppInner() {
       const finished = await pollJob(job.id, (j) => {
         if (j.total) setProgress(50 + Math.round((j.done / j.total) * 50));
       });
-      if (finished.status === 'failed') throw new Error(finished.error || 'index failed');
+      if (finished.status !== 'done') throw new Error(finished.error || 'index failed');
       setProgress(100);
       toast({type: 'info', body: 'Sample dossier indexed.'});
     });
@@ -163,7 +163,7 @@ function AppInner() {
       const finished = await pollJob(job.id, (j) => {
         if (j.total) setProgress(Math.round((j.done / j.total) * 100));
       });
-      if (finished.status === 'failed') throw new Error(finished.error || 'index failed');
+      if (finished.status !== 'done') throw new Error(finished.error || 'index failed');
     });
   }
 
@@ -236,6 +236,7 @@ function AppInner() {
   }
 
   const ix = status?.corpus?.index;
+  const hasCorpus = (status?.corpus?.docs?.length ?? 0) > 0;
   const live = !status?.mock_linkup;
 
   return (
@@ -367,9 +368,10 @@ function AppInner() {
         )}
 
         {tab === 'search' && (
-          <Section title="Corpus search" aside={ix ? <Badge label="indexed" variant="success" /> : <Badge label="not indexed" variant="warning" />}>
-            {ix ? (
+          <Section title="Corpus search" aside={ix ? <Badge label="indexed" variant="success" /> : hasCorpus ? <Badge label="lexical fallback" variant="warning" /> : <Badge label="not indexed" variant="warning" />}>
+            {ix || hasCorpus ? (
               <VStack gap={2}>
+                {!ix && <Text>Persisted corpus ready: lexical search works now. Build index for semantic ranking, citations and answers.</Text>}
                 <TextInput value={query} onChange={(v: string) => setQuery(v)} label="Query" />
                 <Button label="Search" variant="primary" onClick={async () => withBusy(async () => setResult(await api('/search', {json: {query, k: 6, mode: 'hybrid'}})))} isDisabled={busy} />
                 {result?.results && (

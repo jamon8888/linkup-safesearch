@@ -322,6 +322,20 @@ async fn tasks_create(
     if let Err(r) = auth(&headers).and_then(|_| validation(Op::TasksCreate, &body)) {
         return r;
     }
+    // The direct /extract route is closed beta; do not charge for or enqueue an
+    // Extract batch task that could only complete with Search output.
+    if body.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|t| t.get("type").and_then(Value::as_str) == Some("extract"))
+    }) {
+        return envelope_error(
+            403,
+            "FORBIDDEN",
+            "Extract tasks are in closed beta and not enabled for this organization",
+            vec![],
+        );
+    }
     if let Err(r) = charge(&st, linkup::estimate(Op::TasksCreate, &body)) {
         return r;
     }
@@ -611,6 +625,23 @@ mod tests {
             .await
             .unwrap();
         assert!(!linkup::source_urls(&done.body).is_empty());
+    }
+
+    #[tokio::test]
+    async fn extract_batch_task_is_rejected_before_charging() {
+        let c = client("k").await;
+        let batch = json!([
+            {"type": "search", "input": {"q": "a", "depth": "fast", "outputType": "searchResults"}},
+            {"type": "extract", "input": {"q": "a", "url": "https://a.fr"}}
+        ]);
+        let e = c
+            .call(Op::TasksCreate, None, Some(&batch))
+            .await
+            .unwrap_err();
+        assert_eq!(e.status, Some(403));
+        assert!(e.message.contains("closed beta"));
+        assert_eq!(c.spent(), 0.0, "rejected Extract batch must not be charged");
+        assert!((c.credits().await.unwrap() - 10.0).abs() < 1e-9);
     }
 
     #[tokio::test]

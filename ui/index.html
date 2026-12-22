@@ -991,7 +991,8 @@ function renderSearchStatus(s) {
   for (const d of c.docs) ul.append(h("li", {}, h("span", {}, h("span", { class: "mono note" }, d.id + " "), d.source), h("span", { class: "note" }, d.chars + " chars")));
   if (!c.docs.length) ul.append(h("li", { class: "note" }, "The corpus is empty. Load the sample corpus, or pseudonymize files in the Dossier tab."));
   const ix = c.index;
-  $("#s-msg").textContent = ix ? `Index: ${ix.chunks} chunks over ${ix.docs} document(s), built in ${fmtMs(ix.build_ms)}` + (ix.dense ? "" : " · NO embeddings: lexical search only (" + (ix.dense_error || "unknown reason") + ")") + (ix.stale ? " · STALE: the corpus changed, rebuild" : "") : "No index yet.";
+  const restore = c.startup_restore || s.index_restore;
+  $("#s-msg").textContent = ix ? `Index: ${ix.chunks} chunks over ${ix.docs} document(s), built in ${fmtMs(ix.build_ms)}` + (ix.dense ? "" : " · NO embeddings: lexical search only (" + (ix.dense_error || "unknown reason") + ")") + (ix.stale ? " · STALE: the corpus changed, rebuild" : "") : (c.docs.length ? "No in-memory index: durable FTS5 lexical fallback is active. Build index for semantic ranking and citations." + (restore && restore.diagnostic ? " (" + restore.diagnostic + ")" : "") : "No index yet.");
   $("#s-build").disabled = !s.unlocked || !c.docs.length || sstate.busy;
   $("#s-sample").disabled = !s.unlocked || sstate.busy;
   $("#s-clear").disabled = !s.unlocked || !c.docs.length;
@@ -1008,7 +1009,7 @@ async function buildIndex() {
   try {
     const { id } = await api("/index", { json: {} });
     const j = await pollJob(id, j => { $("#s-msg").textContent = `Embedding ${j.done}/${j.total} chunks…`; bar.style.width = (j.total ? Math.max(2, (j.done / j.total) * 100) : 2) + "%"; });
-    if (j.status === "failed") throw new Error(j.error || "indexing failed");
+    if (j.status !== "done") throw new Error(j.error || "indexing failed");
     ok = true;
   } catch (e) { showError(e.message); }
   sstate.busy = false; wrap.classList.add("hidden");
